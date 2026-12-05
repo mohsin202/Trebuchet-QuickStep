@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dl_new">New</string>
+    <string name="dl_file">File</string>
+    <string name="dl_folder">Folder</string>
+    <string name="dl_copy">Copy</string>
+    <string name="dl_cut">Cut</string>
+    <string name="dl_paste">Paste</string>
+    <string name="dl_delete">Delete</string>
+    <string name="dl_rename">Rename</string>
+    <string name="dl_name">Name</string>
+    <string name="dl_ok">OK</string>
+    <string name="dl_cancel">Cancel</string>
+    <string name="dl_new_file_name">New File.txt</string>
+    <string name="dl_new_folder_name">New Folder</string>
+    <string name="dl_cannot_open">Cannot open this file</string>
+    <string name="dl_empty">Empty folder</string>
+</resources>

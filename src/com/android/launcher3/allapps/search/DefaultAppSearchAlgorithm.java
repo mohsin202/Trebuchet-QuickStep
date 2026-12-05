@@ -76,8 +76,8 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
                     com.android.launcher3.desktop.DesktopFiles.search(c, query.trim(), 30);
             int pos = result.size();
             for (java.io.File f : files) {
-                android.content.Intent i =
-                        com.android.launcher3.desktop.DesktopFiles.openIntent(c, f);
+                android.content.Intent i = com.android.launcher3.desktop.DesktopFiles.withMarker(
+                        com.android.launcher3.desktop.DesktopFiles.openIntent(c, f), f);
                 AppInfo info = new AppInfo(
                         new android.content.ComponentName(c.getPackageName(),
                                 "com.android.launcher3.desktop.File"),

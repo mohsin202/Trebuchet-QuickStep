@@ -70,6 +70,10 @@ public class AllAppsGridAdapter extends
     // A divider that separates the apps list and the search market button
     public static final int VIEW_TYPE_ALL_APPS_DIVIDER = 1 << 4;
 
+    // Desktop search: full-width result row (settings / contacts / files) and its section header
+    public static final int VIEW_TYPE_ROW = 1 << 10;
+    public static final int VIEW_TYPE_HEADER = 1 << 11;
+
     // Common view type masks
     public static final int VIEW_TYPE_MASK_DIVIDER = VIEW_TYPE_ALL_APPS_DIVIDER;
     public static final int VIEW_TYPE_MASK_ICON = VIEW_TYPE_ICON;
@@ -128,6 +132,34 @@ public class AllAppsGridAdapter extends
         /**
          * Factory method for empty search results view
          */
+        // Desktop search rows
+        public String rowTitle;
+        public String rowSubtitle;
+        public android.graphics.Bitmap rowIcon;
+        public Runnable rowAction;
+        public java.io.File rowFile;
+
+        public static AdapterItem asRow(int pos, String title, String subtitle,
+                android.graphics.Bitmap icon, java.io.File file, Runnable action) {
+            AdapterItem item = new AdapterItem();
+            item.viewType = VIEW_TYPE_ROW;
+            item.position = pos;
+            item.rowTitle = title;
+            item.rowSubtitle = subtitle;
+            item.rowIcon = icon;
+            item.rowFile = file;
+            item.rowAction = action;
+            return item;
+        }
+
+        public static AdapterItem asHeader(int pos, String title) {
+            AdapterItem item = new AdapterItem();
+            item.viewType = VIEW_TYPE_HEADER;
+            item.position = pos;
+            item.rowTitle = title;
+            return item;
+        }
+
         public static AdapterItem asEmptySearch(int pos) {
             AdapterItem item = new AdapterItem();
             item.viewType = VIEW_TYPE_EMPTY_SEARCH;
@@ -156,7 +188,8 @@ public class AllAppsGridAdapter extends
         }
 
         protected boolean isCountedForAccessibility() {
-            return viewType == VIEW_TYPE_ICON || viewType == VIEW_TYPE_SEARCH_MARKET;
+            return viewType == VIEW_TYPE_ICON || viewType == VIEW_TYPE_SEARCH_MARKET
+                    || viewType == VIEW_TYPE_ROW;
         }
     }
 
@@ -365,6 +398,12 @@ public class AllAppsGridAdapter extends
                     icon.getLayoutParams().height += mExtraHeight;
                 }
                 return new ViewHolder(icon);
+            case VIEW_TYPE_ROW:
+                return new ViewHolder(
+                        com.android.launcher3.desktop.SearchRows.createRow(mLauncher));
+            case VIEW_TYPE_HEADER:
+                return new ViewHolder(
+                        com.android.launcher3.desktop.SearchRows.createHeader(mLauncher));
             case VIEW_TYPE_EMPTY_SEARCH:
                 return new ViewHolder(mLayoutInflater.inflate(R.layout.all_apps_empty_search,
                         parent, false));
@@ -398,6 +437,14 @@ public class AllAppsGridAdapter extends
                 } else {
                     icon.applyFromItemInfoWithIcon(adapterItem.itemInfo);
                 }
+                break;
+            case VIEW_TYPE_ROW:
+                com.android.launcher3.desktop.SearchRows.bindRow(holder.itemView,
+                        mApps.getAdapterItems().get(position));
+                break;
+            case VIEW_TYPE_HEADER:
+                com.android.launcher3.desktop.SearchRows.bindHeader(holder.itemView,
+                        mApps.getAdapterItems().get(position));
                 break;
             case VIEW_TYPE_EMPTY_SEARCH:
                 TextView emptyViewText = (TextView) holder.itemView;

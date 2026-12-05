@@ -29,7 +29,7 @@ jobs:
           cd ci
           gradle --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g assembleQsDebug 2>&1 | tee ../build.log
 
-      - name: Sign with the AOSP platform test key (same key the ROM's own system apps use)
+      - name: Sign with the AOSP testkey (the exact key of the ROM's original Trebuchet)
         continue-on-error: true
         shell: bash {0}
         run: |
@@ -41,13 +41,13 @@ jobs:
           git -C keys_src sparse-checkout set target/product/security
           K=keys_src/target/product/security
           ls -la $K
-          openssl x509 -in $K/platform.x509.pem -noout -fingerprint -sha256 -subject
+          openssl x509 -in $K/testkey.x509.pem -noout -fingerprint -sha256 -subject
           APK=$(find ci/app/build/outputs/apk -name '*.apk' | head -1)
-          "$BT/apksigner" sign --key $K/platform.pk8 --cert $K/platform.x509.pem \
-            --out TrebuchetQuickStep-platform-signed.apk "$APK"
-          "$BT/apksigner" verify --print-certs TrebuchetQuickStep-platform-signed.apk
+          "$BT/apksigner" sign --key $K/testkey.pk8 --cert $K/testkey.x509.pem \
+            --out TrebuchetQuickStep-signed.apk "$APK"
+          "$BT/apksigner" verify --print-certs TrebuchetQuickStep-signed.apk
           } 2>&1 | tee sign.log
-          test -s TrebuchetQuickStep-platform-signed.apk
+          test -s TrebuchetQuickStep-signed.apk
 
       - name: Collect
         if: always()
@@ -55,10 +55,10 @@ jobs:
           mkdir -p out
           cp setup.log build.log out/ 2>/dev/null || true
           cp sign.log out/ 2>/dev/null || true
-          if [ -s TrebuchetQuickStep-platform-signed.apk ]; then
-            cp TrebuchetQuickStep-platform-signed.apk out/
+          if [ -s TrebuchetQuickStep-signed.apk ]; then
+            cp TrebuchetQuickStep-signed.apk out/
           else
-            echo "platform signing failed: shipping the debug-signed apk instead"
+            echo "testkey signing failed: shipping the debug-signed apk instead"
             find ci/app/build/outputs/apk -name '*.apk' -exec cp {} out/TrebuchetQuickStep-debugsigned.apk \; 2>/dev/null || true
           fi
 

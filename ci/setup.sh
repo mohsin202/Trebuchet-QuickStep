@@ -109,4 +109,6 @@ while queue:
         stubs += 1; print('stub parcelable:', cls)
 print('core parcelables used:', added, 'stubs:', stubs)
 PY
+# iconloaderlib duplicates a dimen that Launcher3's own res defines; keep Launcher3's
+sed -i '/name="profile_badge_size"/d' "$D/ls/iconloaderlib/res/values/dimens.xml"
 echo "setup done"

@@ -54,7 +54,8 @@ PLAT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-32"
 cp "$D/rj/android-32/android.jar" "$PLAT/android.jar"
 
 # parcelable declarations of hidden framework classes (the public framework.aidl lacks them)
-python3 - "$D/fb/core/java" "$PLAT/framework.aidl" "$G/aidl" <<'PY'
+mkdir -p "$G/aidl_core"
+python3 - "$D/fb/core/java" "$PLAT/framework.aidl" "$G/aidl_core" <<'PY'
 import os, re, sys
 core, fw, out = sys.argv[1:4]
 known = set(re.findall(r'^\s*parcelable\s+([\w.]+)', open(fw).read(), re.M))
@@ -74,30 +75,38 @@ for root, _, files in os.walk(core):
 print('parcelable declarations added:', n)
 PY
 
-# any parcelable imported by our aidl files that still has no declaration (hidden classes)
-python3 - "$PLAT/framework.aidl" "$G/aidl" <<'PY'
-import os, re, sys
-fw, out = sys.argv[1:3]
+# pull in only the staged parcelables that our aidl files actually need (transitively)
+python3 - "$PLAT/framework.aidl" "$G/aidl" "$G/aidl_core" <<'PY'
+import os, re, shutil, sys
+fw, out, core = sys.argv[1:4]
 known = set(re.findall(r'^\s*parcelable\s+([\w.]+)', open(fw).read(), re.M))
-force = {'android.view.RemoteAnimationAdapter', 'android.view.RemoteAnimationTarget',
-         'android.window.RemoteTransition'}
-need = set(force)
+def imports(path):
+    return re.findall(r'^\s*import\s+([\w.]+)\s*;', open(path, errors='ignore').read(), re.M)
+queue = []
 for root, _, files in os.walk(out):
     for f in files:
         if f.endswith('.aidl'):
-            need |= set(re.findall(r'^\s*import\s+([\w.]+)\s*;', open(os.path.join(root, f), errors='ignore').read(), re.M))
-n = 0
-for cls in sorted(need):
+            queue += imports(os.path.join(root, f))
+seen = set(); added = 0; stubs = 0
+while queue:
+    cls = queue.pop()
+    if cls in seen: continue
+    seen.add(cls)
     rel = cls.replace('.', os.sep) + '.aidl'
     dst = os.path.join(out, rel)
-    simple = cls.rsplit('.', 1)[-1]
     if os.path.exists(dst): continue
-    if cls in known and cls not in force: continue
-    if not cls.startswith(('android.', 'com.android.internal.')): continue
-    if re.match(r'^I[A-Z]', simple): continue
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    open(dst, 'w').write('package %s;\nparcelable %s;\n' % (cls.rsplit('.', 1)[0], simple)); n += 1
-    print('stub parcelable:', cls)
-print('extra parcelable stubs:', n)
+    src = os.path.join(core, rel)
+    simple = cls.rsplit('.', 1)[-1]
+    if os.path.exists(src):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy(src, dst); added += 1
+        queue += imports(dst)
+    elif cls in known:
+        continue
+    elif cls.startswith(('android.', 'com.android.internal.')) and not re.match(r'^I[A-Z]', simple):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        open(dst, 'w').write('package %s;\nparcelable %s;\n' % (cls.rsplit('.', 1)[0], simple))
+        stubs += 1; print('stub parcelable:', cls)
+print('core parcelables used:', added, 'stubs:', stubs)
 PY
 echo "setup done"

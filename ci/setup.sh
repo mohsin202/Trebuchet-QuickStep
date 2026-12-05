@@ -47,8 +47,9 @@ PY
 
 # the SDK jar with hidden APIs replaces the platform's android.jar
 SDKM="$(ls "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"/cmdline-tools/*/bin/sdkmanager | head -1)"
-yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-yes | "$SDKM" --install "platforms;android-32" "build-tools;32.0.0" >/dev/null
+(yes || true) | "$SDKM" --licenses >/dev/null 2>&1 || true
+(yes || true) | "$SDKM" --install "platforms;android-32" "build-tools;32.0.0" >/dev/null || true
+[ -f "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/platforms/android-32/android.jar" ] || { echo "android-32 platform missing"; exit 1; }
 PLAT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-32"
 cp "$D/rj/android-32/android.jar" "$PLAT/android.jar"
 

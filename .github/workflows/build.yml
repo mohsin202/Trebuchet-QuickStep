@@ -3,9 +3,6 @@ name: Build Trebuchet 12L
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'ci/**'
-      - '.github/workflows/build.yml'
 
 jobs:
   build:

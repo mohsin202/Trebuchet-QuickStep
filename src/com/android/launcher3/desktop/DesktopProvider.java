@@ -16,7 +16,11 @@ import java.io.FileNotFoundException;
 public class DesktopProvider extends ContentProvider {
 
     @Override
-    public boolean onCreate() { return true; }
+    public boolean onCreate() {
+        // runs at process start: installs the temporary crash / diagnostics logger
+        DiagLog.install(getContext());
+        return true;
+    }
 
     private File resolve(Uri uri) throws FileNotFoundException {
         File f = DesktopFiles.fileFromUri(uri);

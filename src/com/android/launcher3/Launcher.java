@@ -1139,6 +1139,7 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
                 TraceHelper.FLAG_UI_EVENT);
         super.onResume();
         com.android.launcher3.desktop.DesktopFiles.syncHome(this);
+        com.android.launcher3.desktop.DesktopFiles.askPermissionsOnce(this);
 
         if (mDeferOverlayCallbacks) {
             scheduleDeferredCheck();

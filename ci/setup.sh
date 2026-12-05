@@ -114,4 +114,39 @@ sed -i '/name="profile_badge_size"/d' "$D/ls/iconloaderlib/res/values/dimens.xml
 # Kotlin 1.8 flags a redundant safe call as a type mismatch in the SystemUI flags helper
 FM="$(find "$G/java" -name FlagManager.kt | head -1)"
 [ -n "$FM" ] && sed -i 's/data?\.isEmpty()/data.isEmpty()/' "$FM"
+
+# --- compatibility patches (hidden APIs / library versions that differ in the CI jar) ---
+python3 - "$ROOT" "$G/java" "$D/ls/iconloaderlib/src" <<'PY'
+import os, re, sys
+root, gen, icons = sys.argv[1:4]
+def patch(path, pairs):
+    t = open(path).read(); o = t
+    for pat, rep in pairs:
+        t, n = re.subn(pat, rep, t, flags=re.S)
+        print(('patched ' if n else 'NOT FOUND ') + os.path.basename(path) + ': ' + pat[:40])
+    if t != o: open(path, 'w').write(t)
+patch(os.path.join(root, 'src/com/android/launcher3/icons/IconCache.java'),
+      [(r'(mLauncherActivityInfoCachingLogic,)\s*c,', r'\1')])
+patch(os.path.join(root, 'quickstep/src/com/android/quickstep/QuickstepProcessInitializer.java'),
+      [(r'ImageDecoder\.setDefaultProcessListener\(\s*new LauncherProcessImageListener\(maxMemoryBytes, allowedMimeTypes\)\);',
+        '// setDefaultProcessListener is a hidden API missing from the CI jar')])
+patch(os.path.join(root, 'quickstep/src/com/android/launcher3/uioverrides/QuickstepInteractionHandler.java'),
+      [(r'getRemoteAnimationAdapter\(\),\s*launchCookie\)', 'getRemoteAnimationAdapter())')])
+for r, _, fs in os.walk(gen):
+    for f in fs:
+        p = os.path.join(r, f)
+        if f == 'RotationButtonController.java':
+            patch(p, [(r'RotationPolicy\.getNaturalRotation\(\)', '0')])
+        if f == 'PluginManagerImpl.java':
+            patch(p, [(r'Thread\.setUncaughtExceptionPreHandler\([^;]*\);', '')])
+# iconloaderlib uses its own R; our app's R lives in com.android.launcher3
+for r, _, fs in os.walk(icons):
+    for f in fs:
+        if not f.endswith('.java'): continue
+        p = os.path.join(r, f); t = open(p).read()
+        if re.search(r'(?<![\w.])R\.(string|attr|drawable|dimen|color|integer|array|bool|id)\b', t) \
+                and 'import com.android.launcher3.R;' not in t:
+            t = re.sub(r'^(package [^;]+;)', r'\1\n\nimport com.android.launcher3.R;', t, count=1, flags=re.M)
+            open(p, 'w').write(t); print('R import added:', f)
+PY
 echo "setup done"

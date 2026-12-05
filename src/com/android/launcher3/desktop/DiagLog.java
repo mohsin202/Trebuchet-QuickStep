@@ -137,11 +137,13 @@ public final class DiagLog {
     }
 
     private static void write(Context c, String name, String text) {
-        File[] dirs = new File[3];
+        File[] dirs = new File[5];
         try { dirs[0] = Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS); } catch (Throwable ignored) { }
         try { dirs[1] = DesktopFiles.root(c); } catch (Throwable ignored) { }
         try { dirs[2] = c.getExternalFilesDir(null); } catch (Throwable ignored) { }
+        try { dirs[3] = c.getFilesDir(); } catch (Throwable ignored) { }
+        try { dirs[4] = new File(Environment.getExternalStorageDirectory(), "Trebuchet_log"); } catch (Throwable ignored) { }
         for (File d : dirs) {
             if (d == null) continue;
             try {

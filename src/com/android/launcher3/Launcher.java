@@ -1138,6 +1138,7 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
         Object traceToken = TraceHelper.INSTANCE.beginSection(ON_RESUME_EVT,
                 TraceHelper.FLAG_UI_EVENT);
         super.onResume();
+        com.android.launcher3.desktop.DesktopFiles.syncHome(this);
 
         if (mDeferOverlayCallbacks) {
             scheduleDeferredCheck();
@@ -3023,8 +3024,11 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
      * Shows the default options popup
      */
     public void showDefaultOptions(float x, float y) {
-        OptionsPopupView.show(this, getPopupTarget(x, y), OptionsPopupView.getOptions(this),
-                false);
+        android.graphics.RectF dlTarget = getPopupTarget(x, y);
+        java.util.ArrayList<OptionsPopupView.OptionItem> dlOptions =
+                OptionsPopupView.getOptions(this);
+        dlOptions.add(com.android.launcher3.desktop.DesktopFiles.newOption(this, dlTarget));
+        OptionsPopupView.show(this, dlTarget, dlOptions, false);
     }
 
     /**
@@ -3074,7 +3078,8 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
     }
 
     public Stream<SystemShortcut.Factory> getSupportedShortcuts() {
-        return Stream.of(APP_INFO, WIDGETS, INSTALL);
+        return com.android.launcher3.desktop.DesktopFiles.shortcuts(
+                Stream.of(APP_INFO, WIDGETS, INSTALL));
     }
 
     protected LauncherAccessibilityDelegate createAccessibilityDelegate() {

@@ -48,14 +48,17 @@ android {
                 "${GEN}/java", "${rootDir}/stubs/java",
             ]
             res.srcDirs = [
-                "${REPO}/res", "${REPO}/quickstep/res", "${REPO}/ext_tests/res",
+                "${REPO}/res", "${REPO}/ext_tests/res",
                 "${DEPS}/ls/iconloaderlib/res",
             ]
             aidl.srcDirs = ["${GEN}/aidl"]
             proto.srcDirs = ["${REPO}/protos", "${REPO}/quickstep/protos_overrides"]
         }
         debug { manifest.srcFile "${REPO}/quickstep/AndroidManifest-launcher.xml" }
-        qs { manifest.srcFile "${REPO}/quickstep/AndroidManifest.xml" }
+        qs {
+            manifest.srcFile "${REPO}/quickstep/AndroidManifest.xml"
+            res.srcDirs = ["${REPO}/quickstep/res"]   // overlays (overrides) the main res, like Soong
+        }
     }
 }
 

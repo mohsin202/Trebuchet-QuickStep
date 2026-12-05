@@ -20,6 +20,7 @@ jobs:
           java-version: 17
 
       - name: Fetch dependencies (framework sources, icon library, SDK jar with hidden APIs)
+        shell: bash
         run: bash ci/setup.sh 2>&1 | tee setup.log
 
       - uses: gradle/actions/setup-gradle@v3

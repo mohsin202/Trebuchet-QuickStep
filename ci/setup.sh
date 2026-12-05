@@ -72,4 +72,31 @@ for root, _, files in os.walk(core):
         open(dst, 'w').write(t); n += 1
 print('parcelable declarations added:', n)
 PY
+
+# any parcelable imported by our aidl files that still has no declaration (hidden classes)
+python3 - "$PLAT/framework.aidl" "$G/aidl" <<'PY'
+import os, re, sys
+fw, out = sys.argv[1:3]
+known = set(re.findall(r'^\s*parcelable\s+([\w.]+)', open(fw).read(), re.M))
+force = {'android.view.RemoteAnimationAdapter', 'android.view.RemoteAnimationTarget',
+         'android.window.RemoteTransition'}
+need = set(force)
+for root, _, files in os.walk(out):
+    for f in files:
+        if f.endswith('.aidl'):
+            need |= set(re.findall(r'^\s*import\s+([\w.]+)\s*;', open(os.path.join(root, f), errors='ignore').read(), re.M))
+n = 0
+for cls in sorted(need):
+    rel = cls.replace('.', os.sep) + '.aidl'
+    dst = os.path.join(out, rel)
+    simple = cls.rsplit('.', 1)[-1]
+    if os.path.exists(dst): continue
+    if cls in known and cls not in force: continue
+    if not cls.startswith(('android.', 'com.android.internal.')): continue
+    if re.match(r'^I[A-Z]', simple): continue
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    open(dst, 'w').write('package %s;\nparcelable %s;\n' % (cls.rsplit('.', 1)[0], simple)); n += 1
+    print('stub parcelable:', cls)
+print('extra parcelable stubs:', n)
+PY
 echo "setup done"

@@ -40,7 +40,7 @@ import java.util.List;
  */
 public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
-    private static final int MAX_RESULTS_COUNT = 5;
+    private static final int MAX_RESULTS_COUNT = 12;
 
     private final LauncherAppState mAppState;
     private final Handler mResultHandler;
@@ -69,25 +69,11 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
         });
     }
 
-    /** Appends matching files / folders (Desktop, Download, DCIM, ...) to the result. */
+    /** Appends the list-style results: settings, contacts, files and web. */
     private static void addFileResults(Context c, String query, ArrayList<AdapterItem> result) {
         try {
-            List<java.io.File> files =
-                    com.android.launcher3.desktop.DesktopFiles.search(c, query.trim(), 30);
-            int pos = result.size();
-            for (java.io.File f : files) {
-                android.content.Intent i = com.android.launcher3.desktop.DesktopFiles.withMarker(
-                        com.android.launcher3.desktop.DesktopFiles.openIntent(c, f), f);
-                AppInfo info = new AppInfo(
-                        new android.content.ComponentName(c.getPackageName(),
-                                "com.android.launcher3.desktop.File"),
-                        com.android.launcher3.desktop.DesktopFiles.displayName(f),
-                        android.os.Process.myUserHandle(), i);
-                info.bitmap = com.android.launcher3.icons.BitmapInfo.fromBitmap(
-                        com.android.launcher3.desktop.DesktopFiles.thumb(c, f));
-                result.add(AdapterItem.asApp(pos, "", info, pos));
-                pos++;
-            }
+            result.addAll(com.android.launcher3.desktop.DesktopSearch.build(
+                    c.getApplicationContext(), query));
         } catch (Throwable ignored) { }
     }
 

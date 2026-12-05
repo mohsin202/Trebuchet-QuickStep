@@ -510,6 +510,21 @@ public final class DesktopFiles {
         });
     }
 
+    /** Asks once for the contacts permission (used by the search). */
+    public static void askPermissionsOnce(android.app.Activity a) {
+        try {
+            android.content.SharedPreferences sp =
+                    a.getSharedPreferences("desktop_files", Context.MODE_PRIVATE);
+            if (sp.getBoolean("asked_contacts", false)) return;
+            sp.edit().putBoolean("asked_contacts", true).apply();
+            if (a.checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                a.requestPermissions(new String[] {android.Manifest.permission.READ_CONTACTS},
+                        4711);
+            }
+        } catch (Exception ignored) { }
+    }
+
     // ---------------------------------------------------------------- dialogs
 
     public interface Done { void run(String name); }

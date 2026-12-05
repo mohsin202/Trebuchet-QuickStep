@@ -111,4 +111,7 @@ print('core parcelables used:', added, 'stubs:', stubs)
 PY
 # iconloaderlib duplicates a dimen that Launcher3's own res defines; keep Launcher3's
 sed -i '/name="profile_badge_size"/d' "$D/ls/iconloaderlib/res/values/dimens.xml"
+# Kotlin 1.8 flags a redundant safe call as a type mismatch in the SystemUI flags helper
+FM="$(find "$G/java" -name FlagManager.kt | head -1)"
+[ -n "$FM" ] && sed -i 's/data?\.isEmpty()/data.isEmpty()/' "$FM"
 echo "setup done"

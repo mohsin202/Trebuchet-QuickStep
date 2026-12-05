@@ -55,6 +55,7 @@ public final class DesktopFiles {
 
     public static final String EXTRA_PATH = "dl_path";
     public static final String AUTHORITY = "com.android.launcher3.files";
+    public static final String ACTION_ITEM = "com.android.launcher3.DESKTOP_ITEM";
     public static final String LINK_EXT = "desktoplink";
     private static final int S = 192;
 
@@ -212,6 +213,25 @@ public final class DesktopFiles {
     public static boolean isImage(File f) { return mimeOf(f).startsWith("image/"); }
     public static boolean isVideo(File f) { return mimeOf(f).startsWith("video/"); }
 
+    /** MediaStore uri of a media file (players/galleries handle these best), or null. */
+    public static Uri mediaUri(Context c, File f) {
+        String m = mimeOf(f);
+        Uri base;
+        if (m.startsWith("video/")) base = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        else if (m.startsWith("image/")) base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        else if (m.startsWith("audio/")) base = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        else return null;
+        try (android.database.Cursor q = c.getContentResolver().query(base,
+                new String[] {android.provider.MediaStore.MediaColumns._ID},
+                android.provider.MediaStore.MediaColumns.DATA + "=?",
+                new String[] {f.getAbsolutePath()}, null)) {
+            if (q != null && q.moveToFirst()) {
+                return android.content.ContentUris.withAppendedId(base, q.getLong(0));
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
     /** Intent that opens the file / folder (links resolve to their target). */
     public static Intent openIntent(Context c, File f) {
         File t = f;
@@ -225,12 +245,33 @@ public final class DesktopFiles {
             i.setClassName(c.getPackageName(), DesktopFolderActivity.class.getName());
             i.putExtra(DesktopFolderActivity.EXTRA_DIR, t.getAbsolutePath());
         } else {
+            Uri u = mediaUri(c, t);
+            if (u == null) u = uriFor(t);
             i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(uriFor(t), mimeOf(t));
+            i.setDataAndType(u, mimeOf(t));
+            i.setClipData(android.content.ClipData.newRawUri("", u));
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return i;
+    }
+
+    /** Click handler for items whose intent is the marker intent. Returns true if handled. */
+    public static boolean handleClick(Context c, ItemInfo info) {
+        if (!isDesktopItem(info)) return false;
+        open(c, fileOf(info));
+        return true;
+    }
+
+    /** Creates a .desktoplink shortcut in the Desktop folder pointing to f. */
+    public static File createShortcut(Context c, File target) {
+        File dst = unique(root(c), displayName(target) + "." + LINK_EXT);
+        try (java.io.FileWriter w = new java.io.FileWriter(dst)) {
+            w.write("desktop shortcut\n" + target.getAbsolutePath() + "\n");
+            return dst;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public static void open(Context c, File f) {
@@ -405,8 +446,14 @@ public final class DesktopFiles {
     // ---------------------------------------------------------------- home items
 
     public static boolean isDesktopItem(ItemInfo info) {
-        return info instanceof WorkspaceItemInfo && info.getIntent() != null
+        return info != null && info.getIntent() != null
                 && info.getIntent().hasExtra(EXTRA_PATH);
+    }
+
+    /** Adds the marker to an intent that opens the file (used for search results). */
+    public static Intent withMarker(Intent i, File f) {
+        i.putExtra(EXTRA_PATH, f.getAbsolutePath());
+        return i;
     }
 
     public static File fileOf(ItemInfo info) {
@@ -418,7 +465,9 @@ public final class DesktopFiles {
         WorkspaceItemInfo w = new WorkspaceItemInfo();
         w.title = displayName(f);
         w.user = Process.myUserHandle();
-        Intent i = openIntent(c, f);
+        // Marker intent: it resolves to no activity (so the model does not treat it as a
+        // system app and drop it); ItemClickHandler opens the file itself.
+        Intent i = new Intent(ACTION_ITEM);
         i.putExtra(EXTRA_PATH, f.getAbsolutePath());
         w.intent = i;
         w.container = LauncherSettings.Favorites.CONTAINER_DESKTOP;
@@ -540,6 +589,11 @@ public final class DesktopFiles {
         return (l, info) -> {
             if (!isDesktopItem(info)) return null;
             final File f = fileOf(info);
+            if (kind == 4) {
+                String root = root(l).getAbsolutePath() + File.separator;
+                if (f.getAbsolutePath().startsWith(root) || !f.exists()) return null;
+            }
+            if (kind == 5 && !(f.isDirectory() && hasClip())) return null;
             return new Act(icon, label, l, info, () -> {
                 switch (kind) {
                     case 0: setClip(f, false); break;
@@ -552,6 +606,11 @@ public final class DesktopFiles {
                         });
                         return;
                     case 3: delete(f); syncHome(l); return;
+                    case 4:
+                        createShortcut(l, f);
+                        syncHome(l);
+                        return;
+                    case 5: paste(f); syncHome(l); return;
                     default: break;
                 }
             });
@@ -571,6 +630,8 @@ public final class DesktopFiles {
         return java.util.stream.Stream.concat(
                 base.map(DesktopFiles::guard),
                 java.util.stream.Stream.of(
+                        (SystemShortcut.Factory) act(R.drawable.ic_dl_new, R.string.dl_shortcut, 4),
+                        (SystemShortcut.Factory) act(R.drawable.ic_dl_paste, R.string.dl_paste, 5),
                         (SystemShortcut.Factory) act(R.drawable.ic_dl_copy, R.string.dl_copy, 0),
                         (SystemShortcut.Factory) act(R.drawable.ic_dl_cut, R.string.dl_cut, 1),
                         (SystemShortcut.Factory) act(R.drawable.ic_dl_rename, R.string.dl_rename, 2),

@@ -19,8 +19,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
       - name: Fetch dependencies (framework sources, icon library, SDK jar with hidden APIs)
         run: bash ci/setup.sh 2>&1 | tee setup.log
 

@@ -1,0 +1,615 @@
+package com.android.launcher3.desktop;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.util.Pair;
+import android.view.View;
+import android.webkit.MimeTypeMap;
+import android.widget.EditText;
+import android.widget.Toast;
+
+import com.android.launcher3.LauncherAppState;
+import com.android.launcher3.LauncherSettings;
+import com.android.launcher3.Launcher;
+import com.android.launcher3.R;
+import com.android.launcher3.icons.BitmapInfo;
+import com.android.launcher3.model.AllAppsList;
+import com.android.launcher3.model.BaseModelUpdateTask;
+import com.android.launcher3.model.BgDataModel;
+import com.android.launcher3.model.data.ItemInfo;
+import com.android.launcher3.model.data.WorkspaceItemInfo;
+import com.android.launcher3.popup.SystemShortcut;
+import com.android.launcher3.views.OptionsPopupView;
+import com.android.launcher3.views.OptionsPopupView.OptionItem;
+import com.android.launcher3.logging.StatsLogManager;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Desktop files support: files/folders that live in the Desktop directory and appear on Home.
+ */
+public final class DesktopFiles {
+
+    public static final String EXTRA_PATH = "dl_path";
+    public static final String AUTHORITY = "com.android.launcher3.files";
+    public static final String LINK_EXT = "desktoplink";
+    private static final int S = 192;
+
+    private static File sClip;
+    private static boolean sClipCut;
+    private static RectF sLastTarget = new RectF();
+
+    private DesktopFiles() { }
+
+    // ---------------------------------------------------------------- paths
+
+    public static File root(Context c) {
+        try {
+            File d = new File(Environment.getExternalStorageDirectory(), "Desktop");
+            if ((d.isDirectory() || d.mkdirs()) && d.canWrite()) return d;
+        } catch (Exception ignored) { }
+        File d = c.getExternalFilesDir("Desktop");
+        if (d == null) d = new File(c.getFilesDir(), "Desktop");
+        d.mkdirs();
+        return d;
+    }
+
+    public static File unique(File dir, String name) {
+        File f = new File(dir, name);
+        if (!f.exists()) return f;
+        String base = name, ext = "";
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) { base = name.substring(0, dot); ext = name.substring(dot); }
+        for (int i = 2; i < 10000; i++) {
+            f = new File(dir, base + " (" + i + ")" + ext);
+            if (!f.exists()) return f;
+        }
+        return f;
+    }
+
+    public static boolean isLink(File f) {
+        return f.isFile() && f.getName().toLowerCase().endsWith("." + LINK_EXT);
+    }
+
+    public static File linkTarget(File f) {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.FileReader(f))) {
+            r.readLine();
+            String p = r.readLine();
+            if (p != null && !p.trim().isEmpty()) return new File(p.trim());
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    public static String displayName(File f) {
+        String n = f.getName();
+        if (isLink(f)) n = n.substring(0, n.length() - LINK_EXT.length() - 1);
+        return n;
+    }
+
+    public static File[] list(File dir) {
+        File[] a = dir.listFiles();
+        if (a == null) return new File[0];
+        List<File> out = new ArrayList<>();
+        for (File f : a) if (!f.getName().startsWith(".")) out.add(f);
+        File[] r = out.toArray(new File[0]);
+        Arrays.sort(r, (x, y) -> {
+            if (x.isDirectory() != y.isDirectory()) return x.isDirectory() ? -1 : 1;
+            return x.getName().compareToIgnoreCase(y.getName());
+        });
+        return r;
+    }
+
+    // ---------------------------------------------------------------- operations
+
+    public static File create(File dir, String name, boolean folder) {
+        File f = unique(dir, name);
+        try {
+            if (folder) { if (!f.mkdirs()) return null; }
+            else if (!f.createNewFile()) return null;
+            return f;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static void delete(File f) {
+        File[] kids = f.isDirectory() ? f.listFiles() : null;
+        if (kids != null) for (File k : kids) delete(k);
+        f.delete();
+    }
+
+    private static boolean copy(File from, File to) {
+        try {
+            if (from.isDirectory()) {
+                if (!to.mkdirs() && !to.isDirectory()) return false;
+                File[] kids = from.listFiles();
+                if (kids != null) for (File k : kids) copy(k, new File(to, k.getName()));
+                return true;
+            }
+            try (InputStream in = new FileInputStream(from);
+                 OutputStream out = new FileOutputStream(to)) {
+                byte[] b = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean hasClip() { return sClip != null && sClip.exists(); }
+
+    public static void setClip(File f, boolean cut) { sClip = f; sClipCut = cut; }
+
+    public static boolean paste(File dir) {
+        if (!hasClip()) return false;
+        if (sClip.isDirectory() && dir.getAbsolutePath()
+                .startsWith(sClip.getAbsolutePath() + File.separator)) return false;
+        File dst = unique(dir, sClip.getName());
+        boolean ok;
+        if (sClipCut) {
+            ok = sClip.renameTo(dst);
+            if (!ok) { ok = copy(sClip, dst); if (ok) delete(sClip); }
+            sClip = null;
+        } else {
+            ok = copy(sClip, dst);
+        }
+        return ok;
+    }
+
+    public static boolean rename(File f, String name) {
+        File dst = new File(f.getParentFile(), name);
+        if (dst.exists()) return false;
+        return f.renameTo(dst);
+    }
+
+    // ---------------------------------------------------------------- opening
+
+    public static Uri uriFor(File f) {
+        return new Uri.Builder().scheme("content").authority(AUTHORITY)
+                .appendPath(f.getAbsolutePath().replace("/", "∕")).build();
+    }
+
+    public static File fileFromUri(Uri u) {
+        String seg = u.getLastPathSegment();
+        if (seg == null) return null;
+        return new File(seg.replace("∕", "/"));
+    }
+
+    public static String mimeOf(File f) {
+        String n = f.getName();
+        int dot = n.lastIndexOf('.');
+        String m = dot > 0 ? MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(n.substring(dot + 1).toLowerCase()) : null;
+        return m != null ? m : "*/*";
+    }
+
+    public static boolean isImage(File f) { return mimeOf(f).startsWith("image/"); }
+    public static boolean isVideo(File f) { return mimeOf(f).startsWith("video/"); }
+
+    /** Intent that opens the file / folder (links resolve to their target). */
+    public static Intent openIntent(Context c, File f) {
+        File t = f;
+        if (isLink(f)) {
+            File x = linkTarget(f);
+            if (x != null) t = x;
+        }
+        Intent i;
+        if (t.isDirectory()) {
+            i = new Intent();
+            i.setClassName(c.getPackageName(), DesktopFolderActivity.class.getName());
+            i.putExtra(DesktopFolderActivity.EXTRA_DIR, t.getAbsolutePath());
+        } else {
+            i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uriFor(t), mimeOf(t));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return i;
+    }
+
+    public static void open(Context c, File f) {
+        try {
+            c.startActivity(openIntent(c, f));
+        } catch (Exception e) {
+            Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ---------------------------------------------------------------- thumbnails
+
+    public static Bitmap thumb(Context c, File f) {
+        try {
+            if (isLink(f)) {
+                File t = linkTarget(f);
+                Bitmap base = t != null && t.exists() ? thumb(c, t) : fileIcon(f);
+                return badge(base);
+            }
+            if (f.isDirectory()) return folderIcon();
+            if (isImage(f)) {
+                Bitmap b = decode(f);
+                if (b != null) return photoFrame(b);
+            } else if (isVideo(f)) {
+                Bitmap b = videoFrame(f);
+                return filmFrame(b);
+            }
+        } catch (Throwable ignored) { }
+        return fileIcon(f);
+    }
+
+    private static Bitmap decode(File f) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+        int s = 1;
+        while (o.outWidth / (s * 2) >= S && o.outHeight / (s * 2) >= S) s *= 2;
+        o = new BitmapFactory.Options();
+        o.inSampleSize = s;
+        return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+    }
+
+    private static Bitmap videoFrame(File f) {
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(f.getAbsolutePath());
+            return r.getFrameAtTime(1000000);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { r.release(); } catch (Exception ignored) { }
+        }
+    }
+
+    private static void centerCrop(Canvas cv, Bitmap b, RectF dst, Paint p) {
+        float sc = Math.max(dst.width() / b.getWidth(), dst.height() / b.getHeight());
+        float w = b.getWidth() * sc, h = b.getHeight() * sc;
+        float l = dst.left + (dst.width() - w) / 2, t = dst.top + (dst.height() - h) / 2;
+        cv.save();
+        cv.clipRect(dst);
+        cv.drawBitmap(b, null, new RectF(l, t, l + w, t + h), p);
+        cv.restore();
+    }
+
+    private static Bitmap photoFrame(Bitmap src) {
+        Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        p.setColor(Color.WHITE);
+        p.setShadowLayer(4, 0, 2, 0x66000000);
+        RectF outer = new RectF(16, 16, S - 16, S - 16);
+        cv.drawRoundRect(outer, 10, 10, p);
+        p.setShadowLayer(0, 0, 0, 0);
+        RectF inner = new RectF(outer.left + 7, outer.top + 7, outer.right - 7, outer.bottom - 7);
+        centerCrop(cv, src, inner, p);
+        return out;
+    }
+
+    private static Bitmap filmFrame(Bitmap src) {
+        Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        RectF box = new RectF(12, 24, S - 12, S - 24);
+        p.setColor(0xFF202020);
+        cv.drawRoundRect(box, 8, 8, p);
+        if (src != null) {
+            centerCrop(cv, src, new RectF(box.left, box.top + 22, box.right, box.bottom - 22), p);
+        }
+        // film strips with perforations
+        p.setColor(0xFF111111);
+        cv.drawRect(box.left, box.top, box.right, box.top + 22, p);
+        cv.drawRect(box.left, box.bottom - 22, box.right, box.bottom, p);
+        p.setColor(Color.WHITE);
+        float x = box.left + 8;
+        while (x + 10 < box.right - 4) {
+            cv.drawRoundRect(new RectF(x, box.top + 6, x + 10, box.top + 16), 2, 2, p);
+            cv.drawRoundRect(new RectF(x, box.bottom - 16, x + 10, box.bottom - 6), 2, 2, p);
+            x += 18;
+        }
+        // play mark
+        p.setColor(0xCCFFFFFF);
+        Path tri = new Path();
+        float cx = S / 2f, cy = S / 2f;
+        tri.moveTo(cx - 12, cy - 16); tri.lineTo(cx - 12, cy + 16); tri.lineTo(cx + 16, cy);
+        tri.close();
+        cv.drawPath(tri, p);
+        return out;
+    }
+
+    private static Bitmap folderIcon() {
+        Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFFE0A526);
+        cv.drawRoundRect(new RectF(20, 40, 92, 80), 10, 10, p);
+        p.setColor(0xFFFFC83D);
+        p.setShadowLayer(4, 0, 2, 0x55000000);
+        cv.drawRoundRect(new RectF(20, 56, S - 20, S - 36), 12, 12, p);
+        return out;
+    }
+
+    private static Bitmap fileIcon(File f) {
+        Bitmap out = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setShadowLayer(4, 0, 2, 0x66000000);
+        float l = 46, t = 22, r = S - 46, b = S - 22, fold = 34;
+        Path pg = new Path();
+        pg.moveTo(l, t); pg.lineTo(r - fold, t); pg.lineTo(r, t + fold); pg.lineTo(r, b);
+        pg.lineTo(l, b); pg.close();
+        cv.drawPath(pg, p);
+        p.setShadowLayer(0, 0, 0, 0);
+        p.setColor(0xFFCFD8DC);
+        Path fp = new Path();
+        fp.moveTo(r - fold, t); fp.lineTo(r - fold, t + fold); fp.lineTo(r, t + fold); fp.close();
+        cv.drawPath(fp, p);
+        String n = f.getName();
+        int dot = n.lastIndexOf('.');
+        String ext = dot > 0 && !isLink(f) ? n.substring(dot + 1).toUpperCase() : "";
+        if (ext.length() > 4) ext = ext.substring(0, 4);
+        if (!ext.isEmpty()) {
+            p.setColor(0xFF455A64);
+            p.setTextSize(30);
+            p.setFakeBoldText(true);
+            p.setTextAlign(Paint.Align.CENTER);
+            cv.drawText(ext, S / 2f, b - 36, p);
+        }
+        return out;
+    }
+
+    /** Draws the shortcut arrow badge at bottom-left. */
+    private static Bitmap badge(Bitmap base) {
+        Bitmap out = base.copy(Bitmap.Config.ARGB_8888, true);
+        Canvas cv = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float r = 26, cx = 36, cy = S - 36;
+        p.setColor(Color.WHITE);
+        p.setShadowLayer(3, 0, 1, 0x66000000);
+        cv.drawCircle(cx, cy, r, p);
+        p.setShadowLayer(0, 0, 0, 0);
+        p.setColor(0xFF1E88E5);
+        Path a = new Path();
+        a.moveTo(cx - 10, cy + 10); a.lineTo(cx - 10, cy + 4);
+        a.lineTo(cx + 2, cy - 4); a.lineTo(cx + 2, cy - 12); a.lineTo(cx + 14, cy);
+        a.lineTo(cx + 2, cy + 12); a.lineTo(cx + 2, cy + 4); a.lineTo(cx - 6, cy + 10);
+        a.close();
+        cv.drawPath(a, p);
+        return out;
+    }
+
+    // ---------------------------------------------------------------- home items
+
+    public static boolean isDesktopItem(ItemInfo info) {
+        return info instanceof WorkspaceItemInfo && info.getIntent() != null
+                && info.getIntent().hasExtra(EXTRA_PATH);
+    }
+
+    public static File fileOf(ItemInfo info) {
+        if (!isDesktopItem(info)) return null;
+        return new File(info.getIntent().getStringExtra(EXTRA_PATH));
+    }
+
+    public static WorkspaceItemInfo makeItem(Context c, File f) {
+        WorkspaceItemInfo w = new WorkspaceItemInfo();
+        w.title = displayName(f);
+        w.user = Process.myUserHandle();
+        Intent i = openIntent(c, f);
+        i.putExtra(EXTRA_PATH, f.getAbsolutePath());
+        w.intent = i;
+        w.container = LauncherSettings.Favorites.CONTAINER_DESKTOP;
+        w.bitmap = BitmapInfo.fromBitmap(thumb(c, f));
+        return w;
+    }
+
+    /** Adds missing Desktop items to Home and removes items whose file is gone. */
+    public static void syncHome(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        LauncherAppState.getInstance(c).getModel().enqueueModelUpdateTask(
+                new BaseModelUpdateTask() {
+            @Override
+            public void execute(LauncherAppState app, BgDataModel dataModel, AllAppsList apps) {
+                File dir = root(c);
+                Set<String> have = new HashSet<>();
+                final Set<Integer> gone = new HashSet<>();
+                synchronized (dataModel) {
+                    for (ItemInfo it : dataModel.itemsIdMap) {
+                        if (!isDesktopItem(it)) continue;
+                        File f = fileOf(it);
+                        if (f.exists()) have.add(f.getAbsolutePath());
+                        else gone.add(it.id);
+                    }
+                }
+                final List<Pair<ItemInfo, Object>> add = new ArrayList<>();
+                for (File f : list(dir)) {
+                    if (!have.contains(f.getAbsolutePath())) {
+                        add.add(Pair.create(makeItem(c, f), null));
+                    }
+                }
+                if (!gone.isEmpty()) {
+                    deleteAndBindComponentsRemoved((info, cn) -> gone.contains(info.id));
+                }
+                if (!add.isEmpty()) {
+                    new Handler(Looper.getMainLooper()).post(
+                            () -> app.getModel().addAndBindAddedWorkspaceItems(add));
+                }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- dialogs
+
+    public interface Done { void run(String name); }
+
+    public static void askName(Context c, String title, String initial, Done done) {
+        EditText e = new EditText(c);
+        e.setText(initial);
+        e.setSingleLine(true);
+        e.selectAll();
+        AlertDialog d = new AlertDialog.Builder(c)
+                .setTitle(title)
+                .setView(e)
+                .setPositiveButton(R.string.dl_ok, (x, y) -> {
+                    String n = e.getText().toString().trim().replace("/", "");
+                    if (!n.isEmpty()) done.run(n);
+                })
+                .setNegativeButton(R.string.dl_cancel, null)
+                .create();
+        d.show();
+    }
+
+    // ---------------------------------------------------------------- "New" popup on Home
+
+    /** Extra item for the Home long-press popup. */
+    public static OptionItem newOption(Launcher l, RectF target) {
+        sLastTarget = new RectF(target);
+        return new OptionItem(l, R.string.dl_new, R.drawable.ic_dl_new,
+                StatsLogManager.LauncherEvent.IGNORE, v -> {
+            showNewMenu(Launcher.getLauncher(v.getContext()));
+            return true;
+        });
+    }
+
+    private static void showNewMenu(Launcher l) {
+        final File dir = root(l);
+        ArrayList<OptionItem> items = new ArrayList<>();
+        items.add(new OptionItem(l, R.string.dl_file, R.drawable.ic_dl_file,
+                StatsLogManager.LauncherEvent.IGNORE, v -> {
+            askName(l, l.getString(R.string.dl_file), l.getString(R.string.dl_new_file_name),
+                    n -> { create(dir, n, false); syncHome(l); });
+            return true;
+        }));
+        items.add(new OptionItem(l, R.string.dl_folder, R.drawable.ic_dl_folder,
+                StatsLogManager.LauncherEvent.IGNORE, v -> {
+            askName(l, l.getString(R.string.dl_folder),
+                    l.getString(R.string.dl_new_folder_name),
+                    n -> { create(dir, n, true); syncHome(l); });
+            return true;
+        }));
+        if (hasClip()) {
+            items.add(new OptionItem(l, R.string.dl_paste, R.drawable.ic_dl_paste,
+                    StatsLogManager.LauncherEvent.IGNORE, v -> {
+                paste(dir);
+                syncHome(l);
+                return true;
+            }));
+        }
+        OptionsPopupView.show(l, sLastTarget, items, false);
+    }
+
+    // ---------------------------------------------------------------- long-press on Home items
+
+    private static class Act extends SystemShortcut<Launcher> {
+        private final Runnable mRun;
+        Act(int icon, int label, Launcher l, ItemInfo info, Runnable r) {
+            super(icon, label, l, info);
+            mRun = r;
+        }
+        @Override
+        public void onClick(View view) {
+            com.android.launcher3.AbstractFloatingView.closeAllOpenViews(mTarget);
+            mRun.run();
+        }
+    }
+
+    private static SystemShortcut.Factory<Launcher> act(int icon, int label, int kind) {
+        return (l, info) -> {
+            if (!isDesktopItem(info)) return null;
+            final File f = fileOf(info);
+            return new Act(icon, label, l, info, () -> {
+                switch (kind) {
+                    case 0: setClip(f, false); break;
+                    case 1: setClip(f, true); break;
+                    case 2:
+                        askName(l, l.getString(R.string.dl_rename), f.getName(), n -> {
+                            rename(f, n);
+                            // old icon is stale: syncHome removes it and adds the new one
+                            syncHome(l);
+                        });
+                        return;
+                    case 3: delete(f); syncHome(l); return;
+                    default: break;
+                }
+            });
+        };
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static SystemShortcut.Factory guard(SystemShortcut.Factory orig) {
+        return (SystemShortcut.Factory<Launcher>) (l, info) ->
+                isDesktopItem(info) ? null : (SystemShortcut<Launcher>) orig.getShortcut(l, info);
+    }
+
+    /** Shortcut factories to show in the popup of Home items. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static java.util.stream.Stream<SystemShortcut.Factory> shortcuts(
+            java.util.stream.Stream<SystemShortcut.Factory> base) {
+        return java.util.stream.Stream.concat(
+                base.map(DesktopFiles::guard),
+                java.util.stream.Stream.of(
+                        (SystemShortcut.Factory) act(R.drawable.ic_dl_copy, R.string.dl_copy, 0),
+                        (SystemShortcut.Factory) act(R.drawable.ic_dl_cut, R.string.dl_cut, 1),
+                        (SystemShortcut.Factory) act(R.drawable.ic_dl_rename, R.string.dl_rename, 2),
+                        (SystemShortcut.Factory) act(R.drawable.ic_dl_delete, R.string.dl_delete, 3)));
+    }
+
+    // ---------------------------------------------------------------- search
+
+    /** Returns matching files / folders from Desktop (recursive) and common media folders. */
+    public static List<File> search(Context c, String q, int max) {
+        String ql = q.toLowerCase();
+        List<File> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        List<File> roots = new ArrayList<>();
+        roots.add(root(c));
+        File ext = Environment.getExternalStorageDirectory();
+        for (String n : new String[] {"Download", "Documents", "DCIM", "Pictures", "Movies",
+                "Music"}) {
+            roots.add(new File(ext, n));
+        }
+        for (File r : roots) {
+            walk(r, ql, out, seen, max, 0);
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
+    private static void walk(File dir, String ql, List<File> out, Set<String> seen, int max,
+            int depth) {
+        if (depth > 4 || out.size() >= max) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (out.size() >= max) return;
+            if (k.getName().startsWith(".")) continue;
+            if (k.getName().toLowerCase().contains(ql) && seen.add(k.getAbsolutePath())) {
+                out.add(k);
+            }
+            if (k.isDirectory()) walk(k, ql, out, seen, max, depth + 1);
+        }
+    }
+}

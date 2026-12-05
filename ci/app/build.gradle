@@ -45,7 +45,7 @@ android {
             java.srcDirs = [
                 "${REPO}/src", "${REPO}/src_plugins", "${REPO}/src_shortcuts_overrides", "${REPO}/src_build_config",
                 "${REPO}/quickstep/src", "${REPO}/ext_tests/src",
-                "${GEN}/java", "${rootDir}/stubs/java",
+                "${GEN}/java", "${rootDir}/stubs/java", "${DEPS}/ls/iconloaderlib/src",
             ]
             res.srcDirs = [
                 "${REPO}/res",

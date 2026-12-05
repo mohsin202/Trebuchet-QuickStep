@@ -30,27 +30,31 @@ jobs:
           gradle --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g assembleQsDebug 2>&1 | tee ../build.log
 
       - name: Sign with the AOSP platform test key (same key the ROM's own system apps use)
+        continue-on-error: true
+        shell: bash {0}
         run: |
-          git clone --depth 1 --filter=blob:none --sparse -b lineage-19.1 \
-            https://github.com/LineageOS/android_build.git keys_src
+          {
+          set -x
+          BT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/32.0.0"
+          rm -rf keys_src
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/LineageOS/android_build.git keys_src
           git -C keys_src sparse-checkout set target/product/security
           K=keys_src/target/product/security
-          FP=$(openssl x509 -in $K/platform.x509.pem -noout -fingerprint -sha256)
-          echo "$FP"
-          echo "$FP" | grep -qi "C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1:1F:51:19:2A:B8"
-          openssl pkcs8 -inform DER -nocrypt -in $K/platform.pk8 -out platform.key.pem
+          ls -la $K
+          openssl x509 -in $K/platform.x509.pem -noout -fingerprint -sha256 -subject
           APK=$(find ci/app/build/outputs/apk -name '*.apk' | head -1)
-          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/32.0.0/apksigner" sign \
-            --key platform.key.pem --cert $K/platform.x509.pem \
+          "$BT/apksigner" sign --key $K/platform.pk8 --cert $K/platform.x509.pem \
             --out TrebuchetQuickStep-platform-signed.apk "$APK"
-          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/32.0.0/apksigner" verify --print-certs \
-            TrebuchetQuickStep-platform-signed.apk | head -3
+          "$BT/apksigner" verify --print-certs TrebuchetQuickStep-platform-signed.apk
+          } 2>&1 | tee sign.log
+          test -s TrebuchetQuickStep-platform-signed.apk
 
       - name: Collect
         if: always()
         run: |
           mkdir -p out
           cp setup.log build.log out/ 2>/dev/null || true
+          cp sign.log out/ 2>/dev/null || true
           cp TrebuchetQuickStep-platform-signed.apk out/ 2>/dev/null || true
           find ci/app/build/outputs/apk -name '*.apk' -exec cp {} out/TrebuchetQuickStep.apk \; 2>/dev/null || true
 

@@ -55,11 +55,16 @@ jobs:
           mkdir -p out
           cp setup.log build.log out/ 2>/dev/null || true
           cp sign.log out/ 2>/dev/null || true
-          cp TrebuchetQuickStep-platform-signed.apk out/ 2>/dev/null || true
-          find ci/app/build/outputs/apk -name '*.apk' -exec cp {} out/TrebuchetQuickStep.apk \; 2>/dev/null || true
+          if [ -s TrebuchetQuickStep-platform-signed.apk ]; then
+            cp TrebuchetQuickStep-platform-signed.apk out/
+          else
+            echo "platform signing failed: shipping the debug-signed apk instead"
+            find ci/app/build/outputs/apk -name '*.apk' -exec cp {} out/TrebuchetQuickStep-debugsigned.apk \; 2>/dev/null || true
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: TrebuchetQuickStep
           path: out/
+          compression-level: 9

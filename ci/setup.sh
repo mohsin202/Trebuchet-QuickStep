@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Assembles everything the Trebuchet source needs that is not in this repository.
+set -euxo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CI="$ROOT/ci"; D="$CI/deps"; G="$CI/gen"
+rm -rf "$D" "$G"; mkdir -p "$D" "$G/java" "$G/aidl"
+export GIT_LFS_SKIP_SMUDGE=1
+
+sparse() {  # url branch dir paths...
+  local url="$1" br="$2" dir="$3"; shift 3
+  git clone --depth 1 --filter=blob:none --sparse ${br:+-b "$br"} "$url" "$dir"
+  git -C "$dir" sparse-checkout set "$@"
+}
+
+# framework pieces: SystemUI shared library (+ plugin core), WindowManager shell aidl/util, parcelable declarations
+sparse https://github.com/LineageOS/android_frameworks_base lineage-19.1 "$D/fb" \
+  packages/SystemUI/shared packages/SystemUI/plugin_core libs/WindowManager/Shell core/java
+# icon loader library
+sparse https://github.com/LineageOS/android_frameworks_libs_systemui lineage-19.0 "$D/ls" iconloaderlib
+# an android.jar that contains the hidden APIs
+git clone --depth 1 --filter=blob:none --sparse https://github.com/Reginer/aosp-android-jar "$D/rj"
+git -C "$D/rj" sparse-checkout set --no-cone /android-32/android.jar
+
+SH="$D/fb/packages/SystemUI/shared/src"
+PC="$D/fb/packages/SystemUI/plugin_core/src"
+WM="$D/fb/libs/WindowManager/Shell/src"
+
+python3 - "$G" "$SH" "$PC" "$WM" <<'PY'
+import os, shutil, sys
+g, sh, pc, wm = sys.argv[1:5]
+def put(src_root, rel, kind):
+    dst = os.path.join(g, 'aidl' if kind == 'aidl' else 'java', rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(os.path.join(src_root, rel), dst)
+for root_dir in (sh, pc, wm):
+    for r, _, files in os.walk(root_dir):
+        for f in files:
+            rel = os.path.relpath(os.path.join(r, f), root_dir)
+            if f.endswith('.aidl'):
+                put(root_dir, rel, 'aidl')
+            elif root_dir != wm and (f.endswith('.java') or f.endswith('.kt')):
+                put(root_dir, rel, 'java')
+            elif root_dir == wm and (rel.startswith('com/android/wm/shell/util/') and f.endswith('.java')
+                                     or rel == 'com/android/wm/shell/common/split/SplitScreenConstants.java'):
+                put(root_dir, rel, 'java')
+PY
+
+# the SDK jar with hidden APIs replaces the platform's android.jar
+yes | sdkmanager --install "platforms;android-32" "build-tools;32.0.0" >/dev/null
+PLAT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-32"
+cp "$D/rj/android-32/android.jar" "$PLAT/android.jar"
+
+# parcelable declarations of hidden framework classes (the public framework.aidl lacks them)
+python3 - "$D/fb/core/java" "$PLAT/framework.aidl" "$G/aidl" <<'PY'
+import os, re, sys
+core, fw, out = sys.argv[1:4]
+known = set(re.findall(r'^\s*parcelable\s+([\w.]+)', open(fw).read(), re.M))
+n = 0
+for root, _, files in os.walk(core):
+    for f in files:
+        if not f.endswith('.aidl'): continue
+        p = os.path.join(root, f); t = open(p, errors='ignore').read()
+        if re.search(r'\binterface\b', t) or not re.search(r'\bparcelable\b', t): continue
+        rel = os.path.relpath(p, core)
+        cls = rel[:-5].replace(os.sep, '.')
+        if cls in known: continue
+        dst = os.path.join(out, rel)
+        if os.path.exists(dst): continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        open(dst, 'w').write(t); n += 1
+print('parcelable declarations added:', n)
+PY
+echo "setup done"

@@ -63,9 +63,32 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
             @Override
             public void execute(LauncherAppState app, BgDataModel dataModel, AllAppsList apps) {
                 ArrayList<AdapterItem> result = getTitleMatchResult(apps.data, query);
+                addFileResults(app.getContext(), query, result);
                 mResultHandler.post(() -> callback.onSearchResult(query, result));
             }
         });
+    }
+
+    /** Appends matching files / folders (Desktop, Download, DCIM, ...) to the result. */
+    private static void addFileResults(Context c, String query, ArrayList<AdapterItem> result) {
+        try {
+            List<java.io.File> files =
+                    com.android.launcher3.desktop.DesktopFiles.search(c, query.trim(), 30);
+            int pos = result.size();
+            for (java.io.File f : files) {
+                android.content.Intent i =
+                        com.android.launcher3.desktop.DesktopFiles.openIntent(c, f);
+                AppInfo info = new AppInfo(
+                        new android.content.ComponentName(c.getPackageName(),
+                                "com.android.launcher3.desktop.File"),
+                        com.android.launcher3.desktop.DesktopFiles.displayName(f),
+                        android.os.Process.myUserHandle(), i);
+                info.bitmap = com.android.launcher3.icons.BitmapInfo.fromBitmap(
+                        com.android.launcher3.desktop.DesktopFiles.thumb(c, f));
+                result.add(AdapterItem.asApp(pos, "", info, pos));
+                pos++;
+            }
+        } catch (Throwable ignored) { }
     }
 
     /**

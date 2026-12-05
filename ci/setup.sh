@@ -46,7 +46,9 @@ for root_dir in (sh, pc, wm):
 PY
 
 # the SDK jar with hidden APIs replaces the platform's android.jar
-yes | sdkmanager --install "platforms;android-32" "build-tools;32.0.0" >/dev/null
+SDKM="$(ls "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"/cmdline-tools/*/bin/sdkmanager | head -1)"
+yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+yes | "$SDKM" --install "platforms;android-32" "build-tools;32.0.0" >/dev/null
 PLAT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-32"
 cp "$D/rj/android-32/android.jar" "$PLAT/android.jar"
 

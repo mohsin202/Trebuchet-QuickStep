@@ -1583,6 +1583,12 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
             showAllAppsFromIntent(alreadyOnHome);
         }
 
+        // "All apps" button of the taskbar
+        if (intent.getBooleanExtra("dl_all_apps", false)) {
+            intent.removeExtra("dl_all_apps");
+            showAllAppsFromIntent(alreadyOnHome);
+        }
+
         TraceHelper.INSTANCE.endSection(traceToken);
     }
 

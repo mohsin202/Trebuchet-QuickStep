@@ -136,6 +136,14 @@ patch(os.path.join(root, 'quickstep/src/com/android/quickstep/QuickstepProcessIn
         '// setDefaultProcessListener is a hidden API missing from the CI jar')])
 patch(os.path.join(root, 'quickstep/src/com/android/launcher3/uioverrides/QuickstepInteractionHandler.java'),
       [(r'getRemoteAnimationAdapter\(\),\s*launchCookie\)', 'getRemoteAnimationAdapter())')])
+# the taskbar height must come from the ROM's own framework-res (resource ids differ per build): look it up by name
+patch(os.path.join(root, 'src/com/android/launcher3/DeviceProfile.java'),
+      [(r'taskbarSize = res\.getDimensionPixelSize\(R\.dimen\.taskbar_size\);',
+        'android.content.res.Resources sys = android.content.res.Resources.getSystem(); '
+        'int tbId = sys.getIdentifier("taskbar_frame_height", "dimen", "android"); '
+        'int tbPx = tbId != 0 ? sys.getDimensionPixelSize(tbId) : 0; '
+        'taskbarSize = tbPx >= res.getDisplayMetrics().density * 24 ? tbPx '
+        ': res.getDimensionPixelSize(R.dimen.taskbar_size);')])
 for r, _, fs in os.walk(gen):
     for f in fs:
         p = os.path.join(r, f)

@@ -232,6 +232,49 @@ public final class DesktopFiles {
         return null;
     }
 
+    /**
+     * Folder: open in an installed Desktop Files app if there is one, otherwise in the system
+     * DocumentsUI; our own simple browser is only the last fallback.
+     */
+    public static Intent folderIntent(Context c, File dir) {
+        try {
+            String root = Environment.getExternalStorageDirectory().getCanonicalPath();
+            String path = dir.getCanonicalPath();
+            if (path.equals(root) || path.startsWith(root + "/")) {
+                String rel = path.length() > root.length() ? path.substring(root.length() + 1) : "";
+                Uri doc = android.provider.DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", "primary:" + rel);
+                String[] actions = {Intent.ACTION_VIEW, "android.provider.action.BROWSE"};
+                for (String action : actions) {
+                    Intent v = new Intent(action);
+                    v.setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR);
+                    v.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    List<android.content.pm.ResolveInfo> l = c.getPackageManager()
+                            .queryIntentActivities(v, 0);
+                    String pick = null;
+                    for (android.content.pm.ResolveInfo r : l) {
+                        String pkg = r.activityInfo.packageName;
+                        if (pkg.equals(c.getPackageName())) continue;
+                        if (pick == null || pick.equals("com.android.documentsui")
+                                || pick.equals("com.google.android.documentsui")) {
+                            pick = pkg;
+                            if (!pkg.contains("documentsui")) break;
+                        }
+                    }
+                    if (pick != null) {
+                        v.setPackage(pick);
+                        return v;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        Intent i = new Intent();
+        i.setClassName(c.getPackageName(), DesktopFolderActivity.class.getName());
+        i.putExtra(DesktopFolderActivity.EXTRA_DIR, dir.getAbsolutePath());
+        return i;
+    }
+
     /** Intent that opens the file / folder (links resolve to their target). */
     public static Intent openIntent(Context c, File f) {
         File t = f;
@@ -241,9 +284,7 @@ public final class DesktopFiles {
         }
         Intent i;
         if (t.isDirectory()) {
-            i = new Intent();
-            i.setClassName(c.getPackageName(), DesktopFolderActivity.class.getName());
-            i.putExtra(DesktopFolderActivity.EXTRA_DIR, t.getAbsolutePath());
+            i = folderIntent(c, t);
         } else {
             Uri u = mediaUri(c, t);
             if (u == null) u = uriFor(t);

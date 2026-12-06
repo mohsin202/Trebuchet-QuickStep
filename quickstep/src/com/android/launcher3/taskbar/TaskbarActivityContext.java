@@ -501,7 +501,20 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
             });
         } else if (tag instanceof WorkspaceItemInfo) {
             WorkspaceItemInfo info = (WorkspaceItemInfo) tag;
-            if (info.isDisabled()) {
+            if (info.getIntent() != null
+                    && TaskbarView.ACTION_ALL_APPS.equals(info.getIntent().getAction())) {
+                Intent home = new Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .setPackage(getPackageName())
+                        .putExtra("dl_all_apps", true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                try {
+                    startActivity(home);
+                } catch (Exception ignored) {
+                    // no launcher to open
+                }
+            } else if (info.isDisabled()) {
                 ItemClickHandler.handleDisabledItemClicked(info, this);
             } else {
                 Intent intent = new Intent(info.getIntent())

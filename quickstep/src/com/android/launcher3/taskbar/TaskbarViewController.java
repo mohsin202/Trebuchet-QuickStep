@@ -240,6 +240,11 @@ public class TaskbarViewController {
                 // running-only apps are not in the hotseat, so there is nothing to align with
                 continue;
             }
+            if (mActivity.getResources().getConfiguration().smallestScreenWidthDp < 600) {
+                // phone widths: the taskbar keeps its own centred layout instead of lining up
+                // with the (hidden) hotseat cells
+                continue;
+            }
             setter.setFloat(child, SCALE_PROPERTY, scaleUp, LINEAR);
 
             float childCenter = (child.getLeft() + child.getRight()) / 2;

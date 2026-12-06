@@ -18,6 +18,8 @@ package com.android.launcher3.taskbar;
 import android.content.Context;
 import android.content.res.Resources;
 import android.animation.ValueAnimator;
+import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -37,6 +39,7 @@ import com.android.launcher3.BubbleTextView;
 import com.android.launcher3.Insettable;
 import com.android.launcher3.R;
 import com.android.launcher3.folder.FolderIcon;
+import com.android.launcher3.icons.BitmapInfo;
 import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.model.data.FolderInfo;
 import com.android.launcher3.model.data.ItemInfo;
@@ -97,6 +100,8 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     private final int mMinFling;
     private final Paint mBarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float mDp;
+    public static final String ACTION_ALL_APPS = "com.android.launcher3.TASKBAR_ALL_APPS";
+    private WorkspaceItemInfo mAllAppsItem;
 
     public TaskbarView(@NonNull Context context) {
         this(context, null);
@@ -194,6 +199,38 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         }
     }
 
+    private WorkspaceItemInfo allAppsItem() {
+        if (mAllAppsItem == null) {
+            WorkspaceItemInfo w = new WorkspaceItemInfo();
+            w.title = "";
+            w.user = android.os.Process.myUserHandle();
+            w.intent = new Intent(ACTION_ALL_APPS);
+            int size = Math.max(96, Math.round(44 * mDp));
+            Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFFFFFFFF);
+            float r = size * 0.085f;
+            float a = size * 0.30f;
+            float z = size * 0.62f;
+            c.drawCircle(a, a, r, p);
+            c.drawCircle(z, a, r, p);
+            c.drawCircle(a, z, r, p);
+            // small magnifier in the fourth corner
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(size * 0.05f);
+            c.drawCircle(z - size * 0.02f, z - size * 0.02f, size * 0.075f, p);
+            c.drawLine(z + size * 0.035f, z + size * 0.035f, z + size * 0.115f, z + size * 0.115f, p);
+            w.bitmap = BitmapInfo.fromBitmap(b);
+            mAllAppsItem = w;
+        }
+        return mAllAppsItem;
+    }
+
+    private boolean isNonDraggable(ItemInfo info) {
+        return info == mAllAppsItem || isRunningInfo(info);
+    }
+
     private boolean isRunningInfo(ItemInfo info) {
         for (WorkspaceItemInfo r : mRunning) {
             if (r == info) return true;
@@ -204,6 +241,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     private void rebuildItems() {
         Set<String> pinnedPkgs = new HashSet<>();
         ArrayList<ItemInfo> all = new ArrayList<>();
+        all.add(allAppsItem());
         for (ItemInfo i : mPinned) {
             if (i == null) continue;
             all.add(i);
@@ -302,7 +340,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
                 }
             }
             setClickAndLongClickListenersForIcon(hotseatView);
-            if (isRunningInfo(hotseatItemInfo)) {
+            if (isNonDraggable(hotseatItemInfo)) {
                 // running-only apps are not part of the hotseat, so they can't be dragged
                 hotseatView.setOnLongClickListener(null);
                 hotseatView.setLongClickable(false);
@@ -324,7 +362,20 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     }
 
     private int stride() {
-        return mIconTouchSize + 2 * mItemMarginLeftRight;
+        return Math.max(mIconTouchSize + 2 * mItemMarginLeftRight, Math.round(68 * mDp));
+    }
+
+    private int sidePad() {
+        return Math.round(20 * mDp);
+    }
+
+    /** In gesture navigation the lower part of the taskbar belongs to the app-switch swipe. */
+    private boolean isGestureNav() {
+        return ApiWrapper.getHotseatEndOffset(getContext()) == 0;
+    }
+
+    private int gestureZone() {
+        return Math.round(24 * mDp);
     }
 
     private int separatorGap() {
@@ -345,8 +396,9 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         final int content = count * stride + gap;
         final int navSpace = ApiWrapper.getHotseatEndOffset(getContext());
         final boolean rtl = isLayoutRtl();
-        final int areaStart = rtl ? navSpace : 0;
-        final int areaEnd = rtl ? w : w - navSpace;
+        final int pad = sidePad();
+        final int areaStart = (rtl ? navSpace : 0) + pad;
+        final int areaEnd = (rtl ? w : w - navSpace) - pad;
         final int areaW = Math.max(stride, areaEnd - areaStart);
         mCapacity = Math.max(1, areaW / stride);
 
@@ -354,19 +406,10 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         int visRight;
         int contentLeft;
         if (content <= areaW) {
-            int iconEnd = w - (w - content) / 2;
-            boolean needMoreSpaceForNav = rtl
-                    ? navSpace > (iconEnd - content)
-                    : iconEnd > (w - navSpace);
-            if (needMoreSpaceForNav) {
-                int offset = rtl
-                        ? navSpace - (iconEnd - content)
-                        : (w - navSpace) - iconEnd;
-                iconEnd += offset;
-            }
-            contentLeft = iconEnd - content;
+            // centre the icons in the free area (left of the nav buttons)
+            contentLeft = areaStart + (areaW - content) / 2;
             visLeft = contentLeft;
-            visRight = iconEnd;
+            visRight = contentLeft + content;
             mOverflow = false;
             mMaxScroll = 0;
             mScroll = 0;
@@ -387,7 +430,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         for (int i = 0; i < count; i++) {
             View child = getChildAt(i);
             int x = contentLeft + i * stride + (i >= mPinnedChildCount ? gap : 0)
-                    + mItemMarginLeftRight;
+                    + (stride - mIconTouchSize) / 2;
             child.layout(x, mIconLayoutBounds.top, x + mIconTouchSize, mIconLayoutBounds.bottom);
         }
     }
@@ -452,6 +495,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (!mDragging && mIconLayoutBounds.contains((int) mDownX, (int) mDownY)
+                        && !(isGestureNav() && mDownY > mIconLayoutBounds.bottom - gestureZone())
                         && Math.abs(ev.getX() - mDownX) > mTouchSlop
                         && Math.abs(ev.getX() - mDownX) > Math.abs(ev.getY() - mDownY)) {
                     mDragging = true;
@@ -583,7 +627,11 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         getLocationOnScreen(mTempOutLocation);
         int xInOurCoordinates = (int) ev.getX() - mTempOutLocation[0];
         int yInOurCoorindates = (int) ev.getY() - mTempOutLocation[1];
-        return isShown() && mIconLayoutBounds.contains(xInOurCoordinates, yInOurCoorindates);
+        if (!isShown() || !mIconLayoutBounds.contains(xInOurCoordinates, yInOurCoorindates)) {
+            return false;
+        }
+        // gesture navigation: the bottom strip stays free for the app-switch swipe
+        return !(isGestureNav() && yInOurCoorindates > mIconLayoutBounds.bottom - gestureZone());
     }
 
     public Rect getIconLayoutBounds() {

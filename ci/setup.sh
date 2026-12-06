@@ -114,6 +114,10 @@ sed -i '/name="profile_badge_size"/d' "$D/ls/iconloaderlib/res/values/dimens.xml
 # Kotlin 1.8 flags a redundant safe call as a type mismatch in the SystemUI flags helper
 FM="$(find "$G/java" -name FlagManager.kt | head -1)"
 [ -n "$FM" ] && sed -i 's/data?\.isEmpty()/data.isEmpty()/' "$FM"
+# taskbar height: the private framework dimen id from the CI android.jar does not match the ROM's
+# framework-res (it resolved to ~2px on the device), so use the stock value literally
+sed -i 's|<dimen name="taskbar_size">@\*android:dimen/taskbar_frame_height</dimen>|<dimen name="taskbar_size">48dp</dimen>|' "$ROOT/quickstep/res/values/dimens.xml"
+grep -n 'name="taskbar_size"' "$ROOT/quickstep/res/values/dimens.xml" || true
 
 # --- compatibility patches (hidden APIs / library versions that differ in the CI jar) ---
 python3 - "$ROOT" "$G/java" "$D/ls/iconloaderlib/src" <<'PY'

@@ -21,6 +21,7 @@ import android.view.View;
 import com.android.launcher3.LauncherSettings.Favorites;
 import com.android.launcher3.model.BgDataModel;
 import com.android.launcher3.model.BgDataModel.FixedContainerItems;
+import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
 import com.android.launcher3.util.ComponentKey;
@@ -190,6 +191,11 @@ public class TaskbarModelCallbacks implements
                     TaskbarStashController.FLAG_STASHED_IN_APP_EMPTY, finalIsHotseatEmpty);
             mControllers.taskbarStashController.applyState();
         });
+    }
+
+    @Override
+    public void bindAllApplications(AppInfo[] apps, int flags) {
+        mContainer.setAllApps(apps);
     }
 
     @Override

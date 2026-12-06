@@ -17,11 +17,16 @@ package com.android.launcher3.taskbar;
 
 import android.content.Context;
 import android.content.res.Resources;
+import android.animation.ValueAnimator;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 
 import androidx.annotation.LayoutRes;
@@ -32,11 +37,18 @@ import com.android.launcher3.BubbleTextView;
 import com.android.launcher3.Insettable;
 import com.android.launcher3.R;
 import com.android.launcher3.folder.FolderIcon;
+import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.model.data.FolderInfo;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
 import com.android.launcher3.uioverrides.ApiWrapper;
 import com.android.launcher3.views.ActivityContext;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Hosts the Taskbar content such as Hotseat and Recent Apps. Drawn on top of other apps.
@@ -63,6 +75,29 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     // Only non-null when the corresponding Folder is open.
     private @Nullable FolderIcon mLeaveBehindFolderIcon;
 
+    // ---- paging / running apps (added) ----
+    private ItemInfo[] mPinned = new ItemInfo[0];
+    private int mPinnedChildCount = 0;
+    private final ArrayList<WorkspaceItemInfo> mRunning = new ArrayList<>();
+    private final HashMap<String, WorkspaceItemInfo> mRunningInfoCache = new HashMap<>();
+    private List<String> mRunningPackages = new ArrayList<>();
+    private String mActivePackage;
+    private boolean mInApp = false;
+    private AppInfo[] mAllApps = new AppInfo[0];
+
+    private boolean mOverflow = false;
+    private float mScroll = 0;
+    private int mMaxScroll = 0;
+    private int mCapacity = 1;
+    private ValueAnimator mScrollAnim;
+    private float mDownX, mDownY, mLastX, mScrollAtDown;
+    private boolean mDragging = false;
+    private VelocityTracker mVelocity;
+    private final int mTouchSlop;
+    private final int mMinFling;
+    private final Paint mBarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float mDp;
+
     public TaskbarView(@NonNull Context context) {
         this(context, null);
     }
@@ -80,6 +115,12 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
             int defStyleRes) {
         super(context, attrs, defStyleAttr, defStyleRes);
         mActivityContext = ActivityContext.lookupContext(context);
+
+        ViewConfiguration vc = ViewConfiguration.get(context);
+        mTouchSlop = vc.getScaledTouchSlop();
+        mMinFling = vc.getScaledMinimumFlingVelocity() * 6;
+        mDp = context.getResources().getDisplayMetrics().density;
+        mBarPaint.setColor(0xFFFFFFFF);
 
         Resources resources = getResources();
         mIconTouchSize = resources.getDimensionPixelSize(R.dimen.taskbar_icon_touch_size);
@@ -117,6 +158,83 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
      * Inflates/binds the Hotseat views to show in the Taskbar given their ItemInfos.
      */
     protected void updateHotseatItems(ItemInfo[] hotseatItemInfos) {
+        mPinned = hotseatItemInfos == null ? new ItemInfo[0] : hotseatItemInfos;
+        rebuildItems();
+    }
+
+    /** Called when the foreground / running apps change. */
+    public void setRunningApps(List<String> packagesInOrder, @Nullable String activePackage) {
+        mRunningPackages = packagesInOrder == null ? new ArrayList<>() : packagesInOrder;
+        mActivePackage = activePackage;
+        rebuildItems();
+    }
+
+    /** Whether an app (rather than the home screen) is currently in front. */
+    public void setInApp(boolean inApp) {
+        if (mInApp == inApp) return;
+        mInApp = inApp;
+        rebuildItems();
+    }
+
+    public void setAllApps(AppInfo[] apps) {
+        mAllApps = apps == null ? new AppInfo[0] : apps;
+        rebuildItems();
+    }
+
+    private void collectPackages(ItemInfo info, Set<String> out) {
+        if (info == null) return;
+        if (info instanceof FolderInfo) {
+            for (WorkspaceItemInfo c : ((FolderInfo) info).contents) {
+                String p = c.getTargetPackage();
+                if (p != null) out.add(p);
+            }
+        } else {
+            String p = info.getTargetPackage();
+            if (p != null) out.add(p);
+        }
+    }
+
+    private boolean isRunningInfo(ItemInfo info) {
+        for (WorkspaceItemInfo r : mRunning) {
+            if (r == info) return true;
+        }
+        return false;
+    }
+
+    private void rebuildItems() {
+        Set<String> pinnedPkgs = new HashSet<>();
+        ArrayList<ItemInfo> all = new ArrayList<>();
+        for (ItemInfo i : mPinned) {
+            if (i == null) continue;
+            all.add(i);
+            collectPackages(i, pinnedPkgs);
+        }
+        mPinnedChildCount = all.size();
+        mRunning.clear();
+        if (mInApp) {
+            for (String pkg : mRunningPackages) {
+                if (pinnedPkgs.contains(pkg)) continue;
+                WorkspaceItemInfo wi = mRunningInfoCache.get(pkg);
+                if (wi == null) {
+                    for (AppInfo a : mAllApps) {
+                        if (pkg.equals(a.getTargetPackage())) {
+                            wi = new WorkspaceItemInfo(a);
+                            mRunningInfoCache.put(pkg, wi);
+                            break;
+                        }
+                    }
+                }
+                if (wi != null) {
+                    mRunning.add(wi);
+                    all.add(wi);
+                }
+            }
+        }
+        bindItems(all.toArray(new ItemInfo[0]));
+        invalidate();
+    }
+
+    private void bindItems(ItemInfo[] hotseatItemInfos) {
         int nextViewIndex = 0;
         int numViewsAnimated = 0;
 
@@ -184,6 +302,11 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
                 }
             }
             setClickAndLongClickListenersForIcon(hotseatView);
+            if (isRunningInfo(hotseatItemInfo)) {
+                // running-only apps are not part of the hotseat, so they can't be dragged
+                hotseatView.setOnLongClickListener(null);
+                hotseatView.setLongClickable(false);
+            }
             nextViewIndex++;
         }
         // Remove remaining views
@@ -200,34 +323,220 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         icon.setOnLongClickListener(mIconLongClickListener);
     }
 
+    private int stride() {
+        return mIconTouchSize + 2 * mItemMarginLeftRight;
+    }
+
+    private int separatorGap() {
+        return (!mRunning.isEmpty() && mPinnedChildCount > 0) ? Math.round(10 * mDp) : 0;
+    }
+
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-        int count = getChildCount();
-        int spaceNeeded = count * (mItemMarginLeftRight * 2 + mIconTouchSize);
-        int navSpaceNeeded = ApiWrapper.getHotseatEndOffset(getContext());
-        boolean layoutRtl = isLayoutRtl();
-        int iconEnd = right - (right - left - spaceNeeded) / 2;
-        boolean needMoreSpaceForNav = layoutRtl ?
-                navSpaceNeeded > (iconEnd - spaceNeeded) :
-                iconEnd > (right - navSpaceNeeded);
-        if (needMoreSpaceForNav) {
-            int offset = layoutRtl ?
-                    navSpaceNeeded - (iconEnd - spaceNeeded) :
-                    (right - navSpaceNeeded) - iconEnd;
-            iconEnd += offset;
+        positionChildren();
+    }
+
+    private void positionChildren() {
+        final int count = getChildCount();
+        final int w = getWidth();
+        final int h = getHeight();
+        final int stride = stride();
+        final int gap = separatorGap();
+        final int content = count * stride + gap;
+        final int navSpace = ApiWrapper.getHotseatEndOffset(getContext());
+        final boolean rtl = isLayoutRtl();
+        final int areaStart = rtl ? navSpace : 0;
+        final int areaEnd = rtl ? w : w - navSpace;
+        final int areaW = Math.max(stride, areaEnd - areaStart);
+        mCapacity = Math.max(1, areaW / stride);
+
+        int visLeft;
+        int visRight;
+        int contentLeft;
+        if (content <= areaW) {
+            int iconEnd = w - (w - content) / 2;
+            boolean needMoreSpaceForNav = rtl
+                    ? navSpace > (iconEnd - content)
+                    : iconEnd > (w - navSpace);
+            if (needMoreSpaceForNav) {
+                int offset = rtl
+                        ? navSpace - (iconEnd - content)
+                        : (w - navSpace) - iconEnd;
+                iconEnd += offset;
+            }
+            contentLeft = iconEnd - content;
+            visLeft = contentLeft;
+            visRight = iconEnd;
+            mOverflow = false;
+            mMaxScroll = 0;
+            mScroll = 0;
+        } else {
+            int view = mCapacity * stride;
+            visLeft = areaStart + (areaW - view) / 2;
+            visRight = visLeft + view;
+            mOverflow = true;
+            mMaxScroll = Math.max(0, content - view);
+            mScroll = Math.max(0, Math.min(mScroll, mMaxScroll));
+            contentLeft = Math.round(visLeft - mScroll);
         }
-        // Layout the children
-        mIconLayoutBounds.right = iconEnd;
-        mIconLayoutBounds.top = (bottom - top - mIconTouchSize) / 2;
+
+        mIconLayoutBounds.left = visLeft;
+        mIconLayoutBounds.right = visRight;
+        mIconLayoutBounds.top = (h - mIconTouchSize) / 2;
         mIconLayoutBounds.bottom = mIconLayoutBounds.top + mIconTouchSize;
-        for (int i = count; i > 0; i--) {
-            View child = getChildAt(i - 1);
-            iconEnd -= mItemMarginLeftRight;
-            int iconStart = iconEnd - mIconTouchSize;
-            child.layout(iconStart, mIconLayoutBounds.top, iconEnd, mIconLayoutBounds.bottom);
-            iconEnd = iconStart - mItemMarginLeftRight;
+        for (int i = 0; i < count; i++) {
+            View child = getChildAt(i);
+            int x = contentLeft + i * stride + (i >= mPinnedChildCount ? gap : 0)
+                    + mItemMarginLeftRight;
+            child.layout(x, mIconLayoutBounds.top, x + mIconTouchSize, mIconLayoutBounds.bottom);
         }
-        mIconLayoutBounds.left = iconEnd;
+    }
+
+    // ---------------------------------------------------------------- scrolling
+
+    private void setScroll(float value) {
+        mScroll = Math.max(0, Math.min(value, mMaxScroll));
+        positionChildren();
+        invalidate();
+    }
+
+    private float snapTarget(float velocityX) {
+        final int stride = stride();
+        final int page = Math.max(stride, mCapacity * stride);
+        boolean fast = Math.abs(velocityX) > mMinFling;
+        float target;
+        if (mInApp) {
+            // soft scroll: one icon at a time, a fast fling moves a whole page
+            if (fast) {
+                target = mScroll + (velocityX < 0 ? page : -page);
+            } else {
+                target = mScroll;
+            }
+            target = Math.round(target / stride) * (float) stride;
+        } else {
+            int cur;
+            if (fast) {
+                cur = velocityX < 0
+                        ? (int) Math.floor(mScroll / page) + 1
+                        : (int) Math.ceil(mScroll / page) - 1;
+            } else {
+                cur = Math.round(mScroll / page);
+            }
+            target = cur * (float) page;
+        }
+        return Math.max(0, Math.min(target, mMaxScroll));
+    }
+
+    private void animateScrollTo(float target) {
+        if (mScrollAnim != null) mScrollAnim.cancel();
+        mScrollAnim = ValueAnimator.ofFloat(mScroll, target);
+        mScrollAnim.setDuration(220);
+        mScrollAnim.setInterpolator(new DecelerateInterpolator());
+        mScrollAnim.addUpdateListener(a -> setScroll((float) a.getAnimatedValue()));
+        mScrollAnim.start();
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (!mTouchEnabled || !mOverflow) {
+            return super.onInterceptTouchEvent(ev);
+        }
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                mDownX = ev.getX();
+                mDownY = ev.getY();
+                mLastX = mDownX;
+                mScrollAtDown = mScroll;
+                mDragging = false;
+                if (mScrollAnim != null) mScrollAnim.cancel();
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!mDragging && mIconLayoutBounds.contains((int) mDownX, (int) mDownY)
+                        && Math.abs(ev.getX() - mDownX) > mTouchSlop
+                        && Math.abs(ev.getX() - mDownX) > Math.abs(ev.getY() - mDownY)) {
+                    mDragging = true;
+                    mVelocity = VelocityTracker.obtain();
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+        return super.onInterceptTouchEvent(ev);
+    }
+
+    private boolean handleDragTouch(MotionEvent event) {
+        if (!mDragging) return false;
+        if (mVelocity == null) mVelocity = VelocityTracker.obtain();
+        mVelocity.addMovement(event);
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE:
+                setScroll(mScrollAtDown - (event.getX() - mDownX));
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                mVelocity.computeCurrentVelocity(1000);
+                float vx = mVelocity.getXVelocity();
+                mVelocity.recycle();
+                mVelocity = null;
+                mDragging = false;
+                animateScrollTo(snapTarget(vx));
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- drawing
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        if (mOverflow) {
+            canvas.save();
+            canvas.clipRect(mIconLayoutBounds.left, -10000, mIconLayoutBounds.right, 10000);
+            super.dispatchDraw(canvas);
+            drawRunningMarks(canvas);
+            canvas.restore();
+        } else {
+            super.dispatchDraw(canvas);
+            drawRunningMarks(canvas);
+        }
+    }
+
+    private void drawRunningMarks(Canvas canvas) {
+        if (!mInApp || getChildCount() == 0) return;
+        final int count = getChildCount();
+        final float barH = 3 * mDp;
+        final float bottom = mIconLayoutBounds.bottom - 0.5f * mDp;
+        // separator between pinned and running-only apps
+        if (!mRunning.isEmpty() && mPinnedChildCount > 0 && mPinnedChildCount < count) {
+            View last = getChildAt(mPinnedChildCount - 1);
+            View first = getChildAt(mPinnedChildCount);
+            float x = (last.getRight() + first.getLeft()) / 2f;
+            mBarPaint.setAlpha(110);
+            canvas.drawRect(x - 0.5f * mDp, mIconLayoutBounds.top + 8 * mDp,
+                    x + 0.5f * mDp, mIconLayoutBounds.bottom - 8 * mDp, mBarPaint);
+        }
+        for (int i = 0; i < count; i++) {
+            View child = getChildAt(i);
+            Object tag = child.getTag();
+            if (!(tag instanceof ItemInfo)) continue;
+            Set<String> pkgs = new HashSet<>();
+            collectPackages((ItemInfo) tag, pkgs);
+            boolean running = false;
+            boolean active = false;
+            for (String p : pkgs) {
+                if (mRunningPackages.contains(p)) running = true;
+                if (p.equals(mActivePackage)) active = true;
+            }
+            if (!running) continue;
+            float cx = (child.getLeft() + child.getRight()) / 2f + child.getTranslationX();
+            float half = (active ? 11 : 4) * mDp;
+            mBarPaint.setAlpha(active ? 255 : 150);
+            canvas.drawRoundRect(cx - half, bottom - barH, cx + half, bottom,
+                    barH / 2, barH / 2, mBarPaint);
+        }
     }
 
     @Override
@@ -241,6 +550,9 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (!mTouchEnabled) {
+            return true;
+        }
+        if (handleDragTouch(event)) {
             return true;
         }
         if (mIconLayoutBounds.contains((int) event.getX(), (int) event.getY())) {

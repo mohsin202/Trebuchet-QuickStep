@@ -79,9 +79,21 @@ public class TaskbarViewController {
         mModelCallbacks = new TaskbarModelCallbacks(activity, mTaskbarView);
     }
 
+    private TaskbarRunningApps mRunningApps;
+
+    /** Tells the taskbar whether an app (rather than home) is in front. */
+    public void setInApp(boolean inApp) {
+        mTaskbarView.setInApp(inApp);
+    }
+
     public void init(TaskbarControllers controllers) {
         mControllers = controllers;
         mTaskbarView.init(new TaskbarViewCallbacks());
+        mRunningApps = new TaskbarRunningApps(mActivity, mTaskbarView);
+        mRunningApps.start();
+        if (controllers.taskbarStashController != null) {
+            mTaskbarView.setInApp(controllers.taskbarStashController.isInAppState());
+        }
         mTaskbarView.getLayoutParams().height = mActivity.getDeviceProfile().taskbarSize;
 
         mTaskbarIconScaleForStash.updateValue(1f);
@@ -96,6 +108,9 @@ public class TaskbarViewController {
     }
 
     public void onDestroy() {
+        if (mRunningApps != null) {
+            mRunningApps.stop();
+        }
         LauncherAppState.getInstance(mActivity).getModel().removeCallbacks(mModelCallbacks);
     }
 
@@ -221,6 +236,10 @@ public class TaskbarViewController {
         for (int i = 0; i < count; i++) {
             View child = mTaskbarView.getChildAt(i);
             ItemInfo info = (ItemInfo) child.getTag();
+            if (info == null || info.container == ItemInfo.NO_ID) {
+                // running-only apps are not in the hotseat, so there is nothing to align with
+                continue;
+            }
             setter.setFloat(child, SCALE_PROPERTY, scaleUp, LINEAR);
 
             float childCenter = (child.getLeft() + child.getRight()) / 2;

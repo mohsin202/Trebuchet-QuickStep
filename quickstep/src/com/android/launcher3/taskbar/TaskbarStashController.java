@@ -515,6 +515,15 @@ public class TaskbarStashController {
         } else {
             mState &= ~flag;
         }
+        if (flag == FLAG_IN_APP && mControllers != null
+                && mControllers.taskbarViewController != null) {
+            mControllers.taskbarViewController.setInApp(enabled);
+        }
+    }
+
+    /** Whether the taskbar currently sits on top of an app (rather than the home screen). */
+    public boolean isInAppState() {
+        return (mState & FLAG_IN_APP) != 0;
     }
 
     /**

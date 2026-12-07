@@ -503,6 +503,11 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
             WorkspaceItemInfo info = (WorkspaceItemInfo) tag;
             if (info.getIntent() != null
                     && TaskbarView.ACTION_ALL_APPS.equals(info.getIntent().getAction())) {
+                boolean launcherInFront = false;
+                if (mControllers.uiController instanceof LauncherTaskbarUIController) {
+                    launcherInFront = ((LauncherTaskbarUIController) mControllers.uiController)
+                            .openAllApps();
+                }
                 Intent home = new Intent(Intent.ACTION_MAIN)
                         .addCategory(Intent.CATEGORY_HOME)
                         .setComponent(new android.content.ComponentName(getPackageName(),
@@ -510,10 +515,12 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
                         .putExtra("dl_all_apps", true)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                                 | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                try {
-                    startActivity(home);
-                } catch (Exception ignored) {
-                    // no launcher to open
+                if (!launcherInFront) {
+                    try {
+                        startActivity(home);
+                    } catch (Exception e) {
+                        android.util.Log.e("TaskbarAllApps", "cannot start launcher", e);
+                    }
                 }
             } else if (info.isDisabled()) {
                 ItemClickHandler.handleDisabledItemClicked(info, this);

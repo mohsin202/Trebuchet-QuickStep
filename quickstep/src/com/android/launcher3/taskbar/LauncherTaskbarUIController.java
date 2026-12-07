@@ -150,6 +150,20 @@ public class LauncherTaskbarUIController extends TaskbarUIController {
      * @param ev MotionEvent in screen coordinates.
      * @return Whether any Taskbar item could handle the given MotionEvent if given the chance.
      */
+    /**
+     * Opens the launcher's app drawer (used by the taskbar's all apps button).
+     *
+     * @return true if the launcher was already in front, so no activity start is needed
+     */
+    public boolean openAllApps() {
+        try {
+            mLauncher.getStateManager().goToState(LauncherState.ALL_APPS, true);
+        } catch (Throwable t) {
+            android.util.Log.e("TaskbarAllApps", "goToState failed", t);
+        }
+        return mLauncher.hasBeenResumed();
+    }
+
     public boolean isEventOverAnyTaskbarItem(MotionEvent ev) {
         return mControllers.taskbarViewController.isEventOverAnyItem(ev)
                 || mControllers.navbarButtonsViewController.isEventOverAnyItem(ev);

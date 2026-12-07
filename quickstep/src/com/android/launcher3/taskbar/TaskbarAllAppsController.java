@@ -14,6 +14,10 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -41,6 +45,7 @@ public class TaskbarAllAppsController {
     private final WindowManager mWm;
     private FrameLayout mRoot;
     private boolean mShown;
+    private int mTextColor = Color.BLACK;
 
     public TaskbarAllAppsController(TaskbarActivityContext context) {
         mContext = context;
@@ -74,6 +79,7 @@ public class TaskbarAllAppsController {
                             | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     PixelFormat.TRANSLUCENT);
             lp.setTitle("TaskbarAllApps");
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
             lp.gravity = Gravity.TOP | Gravity.START;
             lp.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -106,8 +112,20 @@ public class TaskbarAllAppsController {
         return Math.round(v * mContext.getResources().getDisplayMetrics().density);
     }
 
+    private boolean isNight() {
+        return (mContext.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
     private FrameLayout build(List<AppInfo> apps) {
         final Context ctx = mContext;
+        final boolean night = isNight();
+        final int panelColor = night ? 0xFF202124 : 0xFFF1F1F6;
+        final int searchColor = night ? 0xFF3C4043 : 0xFFE0E0EC;
+        mTextColor = night ? 0xFFE8EAED : 0xFF202124;
+        final int hintColor = night ? 0xFFBDC1C6 : 0xFF444746;
+
         FrameLayout root = new FrameLayout(ctx) {
             @Override
             public boolean dispatchKeyEvent(KeyEvent e) {
@@ -118,35 +136,74 @@ public class TaskbarAllAppsController {
                 return super.dispatchKeyEvent(e);
             }
         };
-        root.setBackgroundColor(0x99000000);
+        root.setBackgroundColor(0x40000000);
         root.setOnClickListener(v -> hide());
 
         int w = ctx.getResources().getDisplayMetrics().widthPixels;
-        int cell = dp(84);
-        int span = Math.max(3, Math.min(8, w / cell));
+        int span = Math.max(3, Math.min(8, w / dp(78)));
 
         LinearLayout panel = new LinearLayout(ctx);
         panel.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF2202124);
-        bg.setCornerRadius(dp(24));
+        bg.setColor(panelColor);
+        float r = dp(28);
+        bg.setCornerRadii(new float[] {r, r, r, r, r, r, r, r});
         panel.setBackground(bg);
-        panel.setPadding(dp(8), dp(12), dp(8), dp(8));
+        panel.setPadding(dp(8), dp(8), dp(8), dp(8));
         panel.setClickable(true);
+
+        // search bar, like the stock app drawer
+        LinearLayout search = new LinearLayout(ctx);
+        search.setOrientation(LinearLayout.HORIZONTAL);
+        search.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setColor(searchColor);
+        sbg.setCornerRadius(dp(28));
+        search.setBackground(sbg);
+        search.setPadding(dp(16), 0, dp(16), 0);
+        ImageView icon = new ImageView(ctx);
+        icon.setImageResource(android.R.drawable.ic_menu_search);
+        icon.setColorFilter(hintColor);
+        search.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        EditText et = new EditText(ctx);
+        et.setHint("Search apps");
+        et.setHintTextColor(hintColor);
+        et.setTextColor(mTextColor);
+        et.setTextSize(18);
+        et.setSingleLine(true);
+        et.setBackground(null);
+        et.setPadding(dp(16), 0, 0, 0);
+        et.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.addView(et, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        slp.setMargins(dp(4), dp(8), dp(4), dp(8));
+        panel.addView(search, slp);
 
         RecyclerView rv = new RecyclerView(ctx);
         rv.setLayoutManager(new GridLayoutManager(ctx, span));
-        rv.setClipToPadding(false);
-        rv.setAdapter(new Adapter(apps));
+        final Adapter adapter = new Adapter(apps);
+        rv.setAdapter(adapter);
+        rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         panel.addView(rv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        et.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void afterTextChanged(Editable e) {
+                adapter.filter(e.toString());
+            }
+        });
+        et.setOnEditorActionListener((v, action, ev) -> {
+            if (adapter.getItemCount() > 0) launch(adapter.first());
+            return true;
+        });
+
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        plp.setMargins(dp(8), dp(36), dp(8), dp(64));
+        plp.setMargins(0, dp(40), 0, dp(62));
         root.addView(panel, plp);
-        root.setFocusableInTouchMode(true);
-        root.requestFocus();
         return root;
     }
 
@@ -166,10 +223,30 @@ public class TaskbarAllAppsController {
     }
 
     private class Adapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
-        private final List<AppInfo> mApps;
+        private final List<AppInfo> mAll;
+        private List<AppInfo> mApps;
 
         Adapter(List<AppInfo> apps) {
+            mAll = apps;
             mApps = apps;
+        }
+
+        AppInfo first() {
+            return mApps.get(0);
+        }
+
+        void filter(String q) {
+            q = q.trim().toLowerCase();
+            if (q.isEmpty()) {
+                mApps = mAll;
+            } else {
+                List<AppInfo> out = new ArrayList<>();
+                for (AppInfo a : mAll) {
+                    if (String.valueOf(a.title).toLowerCase().contains(q)) out.add(a);
+                }
+                mApps = out;
+            }
+            notifyDataSetChanged();
         }
 
         @Override
@@ -177,14 +254,14 @@ public class TaskbarAllAppsController {
             LinearLayout cell = new LinearLayout(mContext);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(dp(2), dp(8), dp(2), dp(8));
+            cell.setPadding(dp(2), dp(14), dp(2), dp(14));
             ImageView iv = new ImageView(mContext);
             iv.setId(android.R.id.icon);
             cell.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
             TextView tv = new TextView(mContext);
             tv.setId(android.R.id.title);
-            tv.setTextColor(Color.WHITE);
-            tv.setTextSize(11);
+            tv.setTextColor(mTextColor);
+            tv.setTextSize(12);
             tv.setMaxLines(1);
             tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
             tv.setGravity(Gravity.CENTER);

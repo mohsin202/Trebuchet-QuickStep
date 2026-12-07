@@ -369,7 +369,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     }
 
     private int stride() {
-        return Math.max(mIconTouchSize + 2 * mItemMarginLeftRight, Math.round(56 * mDp));
+        return Math.max(mIconTouchSize + 2 * mItemMarginLeftRight, Math.round(64 * mDp));
     }
 
     private int sidePad() {
@@ -401,7 +401,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     }
 
     private int gestureZone() {
-        return Math.round(24 * mDp);
+        return Math.round(20 * mDp);
     }
 
     private int separatorGap() {
@@ -426,7 +426,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         final int areaStart = (rtl ? navSpace : 0) + pad;
         final int areaEnd = (rtl ? w : w - navSpace) - pad;
         final int areaW = Math.max(stride, areaEnd - areaStart);
-        mCapacity = Math.max(2, areaW / stride);
+        mCapacity = Math.max(2, (areaW - gap) / stride);
 
         int visLeft;
         int visRight;
@@ -442,12 +442,12 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
             mScrollLeft = visLeft;
             mScrollRight = visRight;
         } else {
-            int view = mCapacity * stride;
+            int view = mCapacity * stride + gap;
             visLeft = areaStart + (areaW - view) / 2;
             visRight = visLeft + view;
             mOverflow = true;
             // the app drawer button (child 0) stays put, the rest scrolls in the remaining slots
-            int scrollView = (mCapacity - 1) * stride;
+            int scrollView = (mCapacity - 1) * stride + gap;
             int scrollContent = (count - 1) * stride + gap;
             mMaxScroll = Math.max(0, scrollContent - scrollView);
             mScroll = Math.max(0, Math.min(mScroll, mMaxScroll));
@@ -548,8 +548,8 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
                 if (mScrollAnim != null) mScrollAnim.cancel();
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (!mDragging && mIconLayoutBounds.contains((int) mDownX, (int) mDownY)
-                        && !(isGestureNav() && mDownY > mIconLayoutBounds.bottom - gestureZone())
+                if (!mDragging && mDownX >= mIconLayoutBounds.left && mDownX <= mIconLayoutBounds.right
+                        && !(isGestureNav() && mDownY > getHeight() - gestureZone())
                         && Math.abs(ev.getX() - mDownX) > mTouchSlop
                         && Math.abs(ev.getX() - mDownX) > Math.abs(ev.getY() - mDownY)) {
                     mDragging = true;
@@ -683,11 +683,17 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         getLocationOnScreen(mTempOutLocation);
         int xInOurCoordinates = (int) ev.getX() - mTempOutLocation[0];
         int yInOurCoorindates = (int) ev.getY() - mTempOutLocation[1];
-        if (!isShown() || !mIconLayoutBounds.contains(xInOurCoordinates, yInOurCoorindates)) {
+        if (!isShown() || xInOurCoordinates < mIconLayoutBounds.left
+                || xInOurCoordinates > mIconLayoutBounds.right
+                || yInOurCoorindates < 0 || yInOurCoorindates > getHeight()) {
             return false;
         }
-        // gesture navigation: the bottom strip stays free for the app-switch swipe
-        return !(isGestureNav() && yInOurCoorindates > mIconLayoutBounds.bottom - gestureZone());
+        if (isGestureNav()) {
+            // Gesture navigation: the bottom strip is the app-switch swipe zone, and when the
+            // icons do not scroll the whole bar keeps the default (previous/next app) behaviour.
+            return mOverflow && yInOurCoorindates <= getHeight() - gestureZone();
+        }
+        return mIconLayoutBounds.contains(xInOurCoordinates, yInOurCoorindates);
     }
 
     public Rect getIconLayoutBounds() {

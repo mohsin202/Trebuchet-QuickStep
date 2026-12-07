@@ -167,7 +167,7 @@ public class TaskbarModelCallbacks implements
         }
 
         ItemInfo[] hotseatItemInfos =
-                new ItemInfo[mContext.getDeviceProfile().numShownHotseatIcons];
+                new ItemInfo[mContext.getDeviceProfile().inv.numDatabaseHotseatIcons];
         int predictionSize = mPredictedItems.size();
         int predictionNextIndex = 0;
 

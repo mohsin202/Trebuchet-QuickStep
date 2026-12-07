@@ -100,6 +100,8 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     private final int mMinFling;
     private final Paint mBarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float mDp;
+    private int mScrollLeft;
+    private int mScrollRight;
     public static final String ACTION_ALL_APPS = "com.android.launcher3.TASKBAR_ALL_APPS";
     private WorkspaceItemInfo mAllAppsItem;
 
@@ -126,6 +128,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         mMinFling = vc.getScaledMinimumFlingVelocity() * 6;
         mDp = context.getResources().getDisplayMetrics().density;
         mBarPaint.setColor(0xFFFFFFFF);
+        setChildrenDrawingOrderEnabled(true);
 
         Resources resources = getResources();
         mIconTouchSize = resources.getDimensionPixelSize(R.dimen.taskbar_icon_touch_size);
@@ -362,11 +365,30 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     }
 
     private int stride() {
-        return Math.max(mIconTouchSize + 2 * mItemMarginLeftRight, Math.round(68 * mDp));
+        return Math.max(mIconTouchSize + 2 * mItemMarginLeftRight, Math.round(56 * mDp));
     }
 
     private int sidePad() {
-        return Math.round(20 * mDp);
+        return Math.round(12 * mDp);
+    }
+
+    @Override
+    protected int getChildDrawingOrder(int childCount, int i) {
+        // the app drawer button (child 0) is drawn - and receives touches - last
+        if (childCount <= 1) return i;
+        return i == childCount - 1 ? 0 : i + 1;
+    }
+
+    @Override
+    protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        if (mOverflow && indexOfChild(child) > 0) {
+            canvas.save();
+            canvas.clipRect(mScrollLeft, -10000, mScrollRight, 10000);
+            boolean r = super.drawChild(canvas, child, drawingTime);
+            canvas.restore();
+            return r;
+        }
+        return super.drawChild(canvas, child, drawingTime);
     }
 
     /** In gesture navigation the lower part of the taskbar belongs to the app-switch swipe. */
@@ -400,7 +422,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         final int areaStart = (rtl ? navSpace : 0) + pad;
         final int areaEnd = (rtl ? w : w - navSpace) - pad;
         final int areaW = Math.max(stride, areaEnd - areaStart);
-        mCapacity = Math.max(1, areaW / stride);
+        mCapacity = Math.max(2, areaW / stride);
 
         int visLeft;
         int visRight;
@@ -413,14 +435,21 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
             mOverflow = false;
             mMaxScroll = 0;
             mScroll = 0;
+            mScrollLeft = visLeft;
+            mScrollRight = visRight;
         } else {
             int view = mCapacity * stride;
             visLeft = areaStart + (areaW - view) / 2;
             visRight = visLeft + view;
             mOverflow = true;
-            mMaxScroll = Math.max(0, content - view);
+            // the app drawer button (child 0) stays put, the rest scrolls in the remaining slots
+            int scrollView = (mCapacity - 1) * stride;
+            int scrollContent = (count - 1) * stride + gap;
+            mMaxScroll = Math.max(0, scrollContent - scrollView);
             mScroll = Math.max(0, Math.min(mScroll, mMaxScroll));
-            contentLeft = Math.round(visLeft - mScroll);
+            contentLeft = visLeft;
+            mScrollLeft = visLeft + stride;
+            mScrollRight = visRight;
         }
 
         mIconLayoutBounds.left = visLeft;
@@ -428,11 +457,32 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         mIconLayoutBounds.top = (h - mIconTouchSize) / 2;
         mIconLayoutBounds.bottom = mIconLayoutBounds.top + mIconTouchSize;
         for (int i = 0; i < count; i++) {
+            int x;
+            if (mOverflow && i > 0) {
+                x = mScrollLeft - Math.round(mScroll) + (i - 1) * stride
+                        + (i >= mPinnedChildCount ? gap : 0);
+            } else {
+                x = contentLeft + i * stride + (i >= mPinnedChildCount ? gap : 0);
+            }
+            x += (stride - mIconTouchSize) / 2;
+            child_layout(i, x);
             View child = getChildAt(i);
-            int x = contentLeft + i * stride + (i >= mPinnedChildCount ? gap : 0)
-                    + (stride - mIconTouchSize) / 2;
-            child.layout(x, mIconLayoutBounds.top, x + mIconTouchSize, mIconLayoutBounds.bottom);
+            if (mOverflow && i > 0) {
+                int cl = x - (stride - mIconTouchSize) / 2;
+                // icons completely outside the visible strip must not catch touches
+                child.setVisibility(cl + stride <= mScrollLeft || cl >= mScrollRight
+                        ? View.INVISIBLE : View.VISIBLE);
+            } else if (child.getVisibility() == View.INVISIBLE && i == 0) {
+                child.setVisibility(View.VISIBLE);
+            } else if (!mOverflow && child.getVisibility() == View.INVISIBLE) {
+                child.setVisibility(View.VISIBLE);
+            }
         }
+    }
+
+    private void child_layout(int i, int x) {
+        getChildAt(i).layout(x, mIconLayoutBounds.top, x + mIconTouchSize,
+                mIconLayoutBounds.bottom);
     }
 
     // ---------------------------------------------------------------- scrolling
@@ -445,7 +495,7 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
 
     private float snapTarget(float velocityX) {
         final int stride = stride();
-        final int page = Math.max(stride, mCapacity * stride);
+        final int page = Math.max(stride, (mCapacity - 1) * stride);
         boolean fast = Math.abs(velocityX) > mMinFling;
         float target;
         if (mInApp) {
@@ -536,14 +586,13 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
         if (mOverflow) {
             canvas.save();
             canvas.clipRect(mIconLayoutBounds.left, -10000, mIconLayoutBounds.right, 10000);
-            super.dispatchDraw(canvas);
             drawRunningMarks(canvas);
             canvas.restore();
         } else {
-            super.dispatchDraw(canvas);
             drawRunningMarks(canvas);
         }
     }
@@ -564,6 +613,9 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         }
         for (int i = 0; i < count; i++) {
             View child = getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            if (mOverflow && i > 0 && (child.getLeft() < mScrollLeft
+                    || child.getRight() > mScrollRight)) continue;
             Object tag = child.getTag();
             if (!(tag instanceof ItemInfo)) continue;
             Set<String> pkgs = new HashSet<>();

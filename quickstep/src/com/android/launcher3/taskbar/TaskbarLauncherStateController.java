@@ -365,8 +365,10 @@ import java.util.function.Supplier;
         mControllers.taskbarViewController.setLauncherIconAlignment(
                 alignment, mLauncher.getDeviceProfile());
 
-        // Switch taskbar and hotseat in last frame
-        setTaskbarViewVisible(alignment < 1);
+        // Switch taskbar and hotseat in last frame. On phone widths the taskbar itself is the dock
+        // (paged, with the app drawer button), so it stays visible on the home screen too.
+        setTaskbarViewVisible(alignment < 1
+                || mLauncher.getResources().getConfiguration().smallestScreenWidthDp < 600);
     }
 
     private float getCurrentIconAlignmentRatioBetweenAppAndHome() {

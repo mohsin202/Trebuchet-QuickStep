@@ -505,7 +505,8 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
                     && TaskbarView.ACTION_ALL_APPS.equals(info.getIntent().getAction())) {
                 Intent home = new Intent(Intent.ACTION_MAIN)
                         .addCategory(Intent.CATEGORY_HOME)
-                        .setPackage(getPackageName())
+                        .setComponent(new android.content.ComponentName(getPackageName(),
+                                "com.android.launcher3.uioverrides.QuickstepLauncher"))
                         .putExtra("dl_all_apps", true)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                                 | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);

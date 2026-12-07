@@ -1140,6 +1140,10 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
         super.onResume();
         com.android.launcher3.desktop.DesktopFiles.syncHome(this);
         com.android.launcher3.desktop.DesktopFiles.askPermissionsOnce(this);
+        if (mDlOpenAllApps) {
+            mDlOpenAllApps = false;
+            getDragLayer().postDelayed(() -> showAllAppsFromIntent(true), 150);
+        }
 
         if (mDeferOverlayCallbacks) {
             scheduleDeferredCheck();
@@ -1586,11 +1590,17 @@ public class Launcher extends StatefulActivity<LauncherState> implements Launche
         // "All apps" button of the taskbar
         if (intent.getBooleanExtra("dl_all_apps", false)) {
             intent.removeExtra("dl_all_apps");
-            showAllAppsFromIntent(alreadyOnHome);
+            if (alreadyOnHome) {
+                showAllAppsFromIntent(true);
+            } else {
+                mDlOpenAllApps = true;
+            }
         }
 
         TraceHelper.INSTANCE.endSection(traceToken);
     }
+
+    private boolean mDlOpenAllApps = false;
 
     protected void showAllAppsFromIntent(boolean alreadyOnHome) {
         AbstractFloatingView.closeAllOpenViews(this);

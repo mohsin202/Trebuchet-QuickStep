@@ -71,6 +71,10 @@ public class TaskbarViewController {
     private AnimatorPlaybackController mIconAlignControllerLazy = null;
     private Runnable mOnControllerPreCreateCallback = NO_OP;
 
+    public com.android.launcher3.model.data.AppInfo[] getAllApps() {
+        return mTaskbarView.getAllApps();
+    }
+
     public TaskbarViewController(TaskbarActivityContext activity, TaskbarView taskbarView) {
         mActivity = activity;
         mTaskbarView = taskbarView;

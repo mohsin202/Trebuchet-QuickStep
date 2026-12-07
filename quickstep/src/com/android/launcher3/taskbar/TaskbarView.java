@@ -184,6 +184,10 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
         rebuildItems();
     }
 
+    public AppInfo[] getAllApps() {
+        return mAllApps;
+    }
+
     public void setAllApps(AppInfo[] apps) {
         mAllApps = apps == null ? new AppInfo[0] : apps;
         rebuildItems();

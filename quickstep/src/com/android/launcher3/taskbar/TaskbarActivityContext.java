@@ -98,6 +98,7 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
     private DeviceProfile mDeviceProfile;
 
     private final WindowManager mWindowManager;
+    private final TaskbarAllAppsController mAllAppsController = new TaskbarAllAppsController(this);
     private final @Nullable RoundedCorner mLeftCorner, mRightCorner;
     private final int mTaskbarHeightForIme;
     private WindowManager.LayoutParams mWindowLayoutParams;
@@ -358,6 +359,7 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
      */
     public void onDestroy() {
         mIsDestroyed = true;
+        mAllAppsController.onDestroy();
         setUIController(TaskbarUIController.DEFAULT);
         mControllers.onDestroy();
         mWindowManager.removeViewImmediate(mDragLayer);
@@ -503,25 +505,7 @@ public class TaskbarActivityContext extends ContextThemeWrapper implements Activ
             WorkspaceItemInfo info = (WorkspaceItemInfo) tag;
             if (info.getIntent() != null
                     && TaskbarView.ACTION_ALL_APPS.equals(info.getIntent().getAction())) {
-                boolean launcherInFront = false;
-                if (mControllers.uiController instanceof LauncherTaskbarUIController) {
-                    launcherInFront = ((LauncherTaskbarUIController) mControllers.uiController)
-                            .openAllApps();
-                }
-                Intent home = new Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_HOME)
-                        .setComponent(new android.content.ComponentName(getPackageName(),
-                                "com.android.launcher3.uioverrides.QuickstepLauncher"))
-                        .putExtra("dl_all_apps", true)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                if (!launcherInFront) {
-                    try {
-                        startActivity(home);
-                    } catch (Exception e) {
-                        android.util.Log.e("TaskbarAllApps", "cannot start launcher", e);
-                    }
-                }
+                mAllAppsController.toggle(mControllers.taskbarViewController.getAllApps());
             } else if (info.isDisabled()) {
                 ItemClickHandler.handleDisabledItemClicked(info, this);
             } else {

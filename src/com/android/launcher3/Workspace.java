@@ -2398,6 +2398,9 @@ public class Workspace extends PagedView<WorkspacePageIndicator>
         if (mDragTargetLayout != null) {
             // We want the point to be mapped to the dragTarget.
             mapPointFromDropLayout(mDragTargetLayout, mDragViewVisualCenter);
+            if (mLauncher.isHotseatLayout(mDragTargetLayout)) {
+                mLauncher.getHotseat().onDragOverEdge(mDragViewVisualCenter[0]);
+            }
 
             int minSpanX = item.spanX;
             int minSpanY = item.spanY;

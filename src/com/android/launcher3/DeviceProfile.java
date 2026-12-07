@@ -152,7 +152,8 @@ public class DeviceProfile {
 
     // Hotseat
     public int hotseatBarSizeExtraSpacePx;
-    public final int numShownHotseatIcons;
+    public int numShownHotseatIcons;
+    public int hotseatSlotPx;
     public int hotseatCellHeightPx;
     private final int hotseatExtraVerticalSize;
     // In portrait: size = height, in landscape: size = width
@@ -338,6 +339,14 @@ public class DeviceProfile {
 
         numShownHotseatIcons =
                 isTwoPanels ? inv.numDatabaseHotseatIcons : inv.numShownHotseatIcons;
+        // Phones: show only as many tray icons per page as fit comfortably next to the
+        // navigation buttons (3 in 3-button mode, more in gesture mode); the rest are paged.
+        hotseatSlotPx = Math.round(80 * res.getDisplayMetrics().density);
+        if (!isTwoPanels && isTaskbarPresent && !isVerticalBarLayout()
+                && res.getConfiguration().smallestScreenWidthDp < 600) {
+            int fit = (availableWidthPx - ApiWrapper.getHotseatEndOffset(context)) / hotseatSlotPx;
+            numShownHotseatIcons = Math.max(3, Math.min(inv.numShownHotseatIcons, fit));
+        }
         numShownAllAppsColumns =
                 isTwoPanels ? inv.numDatabaseAllAppsColumns : inv.numAllAppsColumns;
         hotseatBarSizeExtraSpacePx = 0;
@@ -905,6 +914,9 @@ public class DeviceProfile {
             float taskbarIconSpacing = 2 * res.getDimension(R.dimen.taskbar_icon_spacing);
             int maxSize = (int) (requiredWidth
                     * (taskbarIconSize + taskbarIconSpacing) / taskbarIconSize);
+            if (context.getResources().getConfiguration().smallestScreenWidthDp < 600) {
+                maxSize = hotseatSlotPx * numShownHotseatIcons;
+            }
             int hotseatSize = Math.min(maxSize, availableWidthPx - endOffset);
             int sideSpacing = (availableWidthPx - hotseatSize) / 2;
             mHotseatPadding.set(sideSpacing, hotseatTopDiff, sideSpacing, taskbarOffset);

@@ -385,8 +385,9 @@ public class InvariantDeviceProfile implements OnSharedPreferenceChangeListener 
         horizontalMargin = displayOption.horizontalMargin;
 
         numShownHotseatIcons = closestProfile.numHotseatIcons;
-        numDatabaseHotseatIcons = deviceType == TYPE_MULTI_DISPLAY
-                ? closestProfile.numDatabaseHotseatIcons : closestProfile.numHotseatIcons;
+        // The favourite tray is paged: it stores up to 15 icons (5 pages of 3, or 3 pages of 5).
+        numDatabaseHotseatIcons = Math.max(15, deviceType == TYPE_MULTI_DISPLAY
+                ? closestProfile.numDatabaseHotseatIcons : closestProfile.numHotseatIcons);
 
         numAllAppsColumns = closestProfile.numAllAppsColumns;
         numDatabaseAllAppsColumns = deviceType == TYPE_MULTI_DISPLAY

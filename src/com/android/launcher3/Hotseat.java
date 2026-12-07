@@ -16,7 +16,12 @@
 
 package com.android.launcher3;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.view.VelocityTracker;
+import android.view.ViewConfiguration;
 import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.view.Gravity;
@@ -46,6 +51,22 @@ public class Hotseat extends CellLayout implements Insettable {
     @Nullable
     private Consumer<Boolean> mOnVisibilityAggregatedCallback;
 
+    // ---- paged favourite tray ----
+    private boolean mDragActive;
+    private boolean mScrolling;
+    private float mDownX;
+    private float mDownY;
+    private int mScrollAtDown;
+    private VelocityTracker mVelocity;
+    private ValueAnimator mSnapAnim;
+    private final int mTouchSlop;
+    private final Alarm mEdgeAlarm = new Alarm();
+    private int mEdgeDir;
+    private final Paint mDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Runnable mClampRunnable = () -> {
+        if (!mDragActive) snapToPage(currentPage(), false);
+    };
+
     private final View mQsb;
     private final int mQsbHeight;
 
@@ -64,6 +85,7 @@ public class Hotseat extends CellLayout implements Insettable {
         addView(mQsb);
 
         mQsbHeight = getResources().getDimensionPixelSize(R.dimen.qsb_widget_height);
+        mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     }
 
     /**
@@ -87,8 +109,9 @@ public class Hotseat extends CellLayout implements Insettable {
         if (hasVerticalHotseat) {
             setGridSize(1, dp.numShownHotseatIcons);
         } else {
-            setGridSize(dp.numShownHotseatIcons, 1);
+            setGridSize(dp.inv.numDatabaseHotseatIcons, 1);
         }
+        scrollTo(0, 0);
     }
 
     @Override
@@ -128,19 +151,77 @@ public class Hotseat extends CellLayout implements Insettable {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
-        // We allow horizontal workspace scrolling from within the Hotseat. We do this by delegating
-        // touch intercept the Workspace, and if it intercepts, delegating touch to the Workspace
-        // for the remainder of the this input stream.
+        // Horizontal drags inside the tray scroll its pages. When the tray has a single page the
+        // drag is handed to the Workspace as before.
         int yThreshold = getMeasuredHeight() - getPaddingBottom();
-        if (mWorkspace != null && ev.getY() <= yThreshold) {
-            mSendTouchToWorkspace = mWorkspace.onInterceptTouchEvent(ev);
-            return mSendTouchToWorkspace;
+        if (mWorkspace == null || ev.getY() > yThreshold) {
+            return false;
         }
-        return false;
+        if (mScrolling) {
+            return true;
+        }
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                mDownX = ev.getX();
+                mDownY = ev.getY();
+                mScrollAtDown = getScrollX();
+                mSendTouchToWorkspace = false;
+                if (mSnapAnim != null) mSnapAnim.cancel();
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!mHasVerticalHotseat && maxScroll() > 0
+                        && Math.abs(ev.getX() - mDownX) > mTouchSlop
+                        && Math.abs(ev.getX() - mDownX) > Math.abs(ev.getY() - mDownY)) {
+                    mScrolling = true;
+                    mScrollAtDown = getScrollX();
+                    mDownX = ev.getX();
+                    mVelocity = VelocityTracker.obtain();
+                    mVelocity.addMovement(ev);
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+        mSendTouchToWorkspace = mWorkspace.onInterceptTouchEvent(ev);
+        return mSendTouchToWorkspace;
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (mScrolling) {
+            if (mVelocity == null) mVelocity = VelocityTracker.obtain();
+            mVelocity.addMovement(event);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE:
+                    scrollTo(Math.max(0, Math.min(maxScroll(),
+                            Math.round(mScrollAtDown - (event.getX() - mDownX)))), 0);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    mVelocity.computeCurrentVelocity(1000);
+                    float vx = mVelocity.getXVelocity();
+                    mVelocity.recycle();
+                    mVelocity = null;
+                    mScrolling = false;
+                    int page = currentPage();
+                    float step = Math.max(1, pageStep());
+                    float frac = getScrollX() / step - (float) Math.floor(getScrollX() / step);
+                    int target;
+                    if (Math.abs(vx) > 800) {
+                        int base = (int) Math.floor(getScrollX() / step);
+                        target = vx < 0 ? base + 1 : base;
+                    } else {
+                        target = Math.round(getScrollX() / step);
+                    }
+                    snapToPage(target, true);
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        }
         // See comment in #onInterceptTouchEvent
         if (mSendTouchToWorkspace) {
             final int action = event.getAction();
@@ -153,6 +234,162 @@ public class Hotseat extends CellLayout implements Insettable {
         }
         // Always let touch follow through to Workspace.
         return false;
+    }
+
+    // ------------------------------------------------------------------ paging
+
+    private int pageCapacity() {
+        return Math.max(1, mActivity.getDeviceProfile().numShownHotseatIcons);
+    }
+
+    private int pageStep() {
+        return pageCapacity() * (getCellWidth() + mActivity.getDeviceProfile()
+                .cellLayoutBorderSpacePx.x);
+    }
+
+    /** Number of pages that can currently be reached (one extra empty page while dragging). */
+    public int getPageCount() {
+        if (mHasVerticalHotseat) return 1;
+        int cap = pageCapacity();
+        int maxRank = -1;
+        ShortcutAndWidgetContainer c = getShortcutsAndWidgets();
+        for (int i = 0; i < c.getChildCount(); i++) {
+            View v = c.getChildAt(i);
+            if (v.getLayoutParams() instanceof CellLayout.LayoutParams) {
+                maxRank = Math.max(maxRank, ((CellLayout.LayoutParams) v.getLayoutParams()).cellX);
+            }
+        }
+        int pages = maxRank / cap + 1;
+        if (mDragActive) pages++;
+        int total = (getCountX() + cap - 1) / cap;
+        return Math.max(1, Math.min(pages, total));
+    }
+
+    private int maxScroll() {
+        return Math.max(0, (getPageCount() - 1) * pageStep());
+    }
+
+    private int currentPage() {
+        int step = pageStep();
+        return step <= 0 ? 0 : Math.round(getScrollX() / (float) step);
+    }
+
+    /** Scrolls the tray to a page, clamped to the reachable pages. */
+    public void snapToPage(int page, boolean animate) {
+        int target = Math.max(0, Math.min(page * pageStep(), maxScroll()));
+        if (mSnapAnim != null) mSnapAnim.cancel();
+        if (!animate) {
+            scrollTo(target, 0);
+            return;
+        }
+        mSnapAnim = ValueAnimator.ofInt(getScrollX(), target);
+        mSnapAnim.setDuration(220);
+        mSnapAnim.addUpdateListener(a -> scrollTo((int) a.getAnimatedValue(), 0));
+        mSnapAnim.start();
+    }
+
+    @Override
+    protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+        super.onScrollChanged(l, t, oldl, oldt);
+        // the search box does not scroll with the icons
+        mQsb.setTranslationX(l);
+    }
+
+    @Override
+    protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        if (child == getShortcutsAndWidgets() && !mHasVerticalHotseat) {
+            canvas.save();
+            canvas.clipRect(getScrollX() + getPaddingLeft(), 0,
+                    getScrollX() + getWidth() - getPaddingRight(), getHeight());
+            boolean r = super.drawChild(canvas, child, drawingTime);
+            canvas.restore();
+            return r;
+        }
+        return super.drawChild(canvas, child, drawingTime);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        int pages = getPageCount();
+        if (pages <= 1 || mHasVerticalHotseat) return;
+        float d = getResources().getDisplayMetrics().density;
+        float r = 2.5f * d;
+        float gap = 10 * d;
+        float y = getHeight() - getPaddingBottom() + 6 * d;
+        if (getPaddingBottom() < 12 * d) {
+            y = Math.max(r + d, getPaddingTop() - 4 * d);
+        }
+        float total = (pages - 1) * gap;
+        float x0 = getScrollX() + getPaddingLeft()
+                + (getWidth() - getPaddingLeft() - getPaddingRight() - total) / 2f;
+        int cur = currentPage();
+        for (int i = 0; i < pages; i++) {
+            mDotPaint.setColor(0xFFFFFFFF);
+            mDotPaint.setAlpha(i == cur ? 235 : 110);
+            mDotPaint.setShadowLayer(2 * d, 0, d / 2, 0x66000000);
+            canvas.drawCircle(x0 + i * gap, y, r, mDotPaint);
+        }
+    }
+
+    @Override
+    public int getUnusedHorizontalSpace() {
+        if (mHasVerticalHotseat) return super.getUnusedHorizontalSpace();
+        int cap = pageCapacity();
+        int bx = mActivity.getDeviceProfile().cellLayoutBorderSpacePx.x;
+        return getMeasuredWidth() - getPaddingLeft() - getPaddingRight()
+                - cap * getCellWidth() - (cap - 1) * bx;
+    }
+
+    @Override
+    void onDragEnter() {
+        mDragActive = true;
+        removeCallbacks(mClampRunnable);
+        super.onDragEnter();
+    }
+
+    @Override
+    void onDragExit() {
+        mDragActive = false;
+        mEdgeAlarm.cancelAlarm();
+        mEdgeDir = 0;
+        // after the drop has been handled, fall back to a page that still exists
+        removeCallbacks(mClampRunnable);
+        postDelayed(mClampRunnable, 500);
+        super.onDragExit();
+    }
+
+    /**
+     * Called while an icon is dragged over the tray. {@code contentX} is in the tray's own
+     * (scrolled) coordinates. Holding the icon at the left/right end flips to the neighbouring
+     * page, creating a new one when the tray is full - like the home screen.
+     */
+    public void onDragOverEdge(float contentX) {
+        if (mHasVerticalHotseat) return;
+        float x = contentX - getScrollX();
+        float zone = Math.max(getCellWidth() / 2f, 24 * getResources().getDisplayMetrics().density);
+        int dir = 0;
+        if (x < getPaddingLeft() + zone) {
+            dir = -1;
+        } else if (x > getWidth() - getPaddingRight() - zone) {
+            dir = 1;
+        }
+        int cur = currentPage();
+        boolean can = dir < 0 ? cur > 0 : dir > 0 && cur < getPageCount() - 1;
+        if (!can) {
+            mEdgeAlarm.cancelAlarm();
+            mEdgeDir = 0;
+            return;
+        }
+        if (dir != mEdgeDir || !mEdgeAlarm.alarmPending()) {
+            mEdgeDir = dir;
+            final int d = dir;
+            mEdgeAlarm.setOnAlarmListener(alarm -> {
+                snapToPage(currentPage() + d, true);
+                mEdgeDir = 0;
+            });
+            mEdgeAlarm.setAlarm(550);
+        }
     }
 
     @Override
@@ -171,16 +408,50 @@ public class Hotseat extends CellLayout implements Insettable {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int visibleW = 0;
+        if (!mHasVerticalHotseat) {
+            DeviceProfile dp = mActivity.getDeviceProfile();
+            int cap = pageCapacity();
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            int h = MeasureSpec.getSize(heightMeasureSpec);
+            visibleW = w - getPaddingLeft() - getPaddingRight();
+            int cw = DeviceProfile.calculateCellWidth(visibleW, dp.cellLayoutBorderSpacePx.x, cap);
+            int ch = DeviceProfile.calculateCellHeight(h - getPaddingTop() - getPaddingBottom(),
+                    dp.cellLayoutBorderSpacePx.y, 1);
+            if (cw > 0 && ch > 0 && (cw != getCellWidth() || ch != getCellHeight())) {
+                setCellDimensions(cw, ch);
+            }
+        }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 
-        int width = getShortcutsAndWidgets().getMeasuredWidth();
-        mQsb.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        if (!mHasVerticalHotseat) {
+            // make the icon container as wide as all pages together
+            int bx = mActivity.getDeviceProfile().cellLayoutBorderSpacePx.x;
+            int total = getCountX() * getCellWidth() + (getCountX() - 1) * bx;
+            getShortcutsAndWidgets().measure(
+                    MeasureSpec.makeMeasureSpec(Math.max(total, 1), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(
+                            getShortcutsAndWidgets().getMeasuredHeight(), MeasureSpec.EXACTLY));
+        } else {
+            visibleW = getShortcutsAndWidgets().getMeasuredWidth();
+        }
+        mQsb.measure(MeasureSpec.makeMeasureSpec(
+                        mHasVerticalHotseat ? visibleW : getMeasuredWidth() - getPaddingLeft()
+                                - getPaddingRight(), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(mQsbHeight, MeasureSpec.EXACTLY));
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
+
+        if (!mHasVerticalHotseat) {
+            ShortcutAndWidgetContainer c = getShortcutsAndWidgets();
+            c.layout(c.getLeft(), c.getTop(), c.getLeft() + c.getMeasuredWidth(), c.getBottom());
+            if (getScrollX() > maxScroll() && !mDragActive) {
+                scrollTo(maxScroll(), 0);
+            }
+        }
 
         int qsbWidth = mQsb.getMeasuredWidth();
         int left = (r - l - qsbWidth) / 2;

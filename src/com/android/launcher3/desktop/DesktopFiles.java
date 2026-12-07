@@ -237,6 +237,25 @@ public final class DesktopFiles {
      * DocumentsUI; our own simple browser is only the last fallback.
      */
     public static Intent folderIntent(Context c, File dir) {
+        // reliable: the launcher's own folder window (same icons, same file operations)
+        Intent i = new Intent();
+        i.setClassName(c.getPackageName(), DesktopFolderActivity.class.getName());
+        i.putExtra(DesktopFolderActivity.EXTRA_DIR, dir.getAbsolutePath());
+        return i;
+    }
+
+    /** Optional: the same folder in an installed Files app / DocumentsUI. */
+    public static void openExternal(Context c, File dir) {
+        Intent v = externalFolderIntent(c, dir);
+        v.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            c.startActivity(v);
+        } catch (Exception e) {
+            Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    public static Intent externalFolderIntent(Context c, File dir) {
         try {
             String root = Environment.getExternalStorageDirectory().getCanonicalPath();
             String path = dir.getCanonicalPath();
@@ -329,19 +348,102 @@ public final class DesktopFiles {
         try {
             if (isLink(f)) {
                 File t = linkTarget(f);
-                Bitmap base = t != null && t.exists() ? thumb(c, t) : fileIcon(f);
+                Bitmap base = t != null && t.exists() ? thumb(c, t) : shapedFile(c, f);
                 return badge(base);
             }
-            if (f.isDirectory()) return folderIcon();
+            if (f.isDirectory()) return shapedFolder(c);
             if (isImage(f)) {
                 Bitmap b = decode(f);
-                if (b != null) return photoFrame(b);
+                if (b != null) return shapedPhoto(c, b, false);
             } else if (isVideo(f)) {
                 Bitmap b = videoFrame(f);
-                return filmFrame(b);
+                if (b != null) return shapedPhoto(c, b, true);
             }
+            return shapedFile(c, f);
         } catch (Throwable ignored) { }
         return fileIcon(f);
+    }
+
+    // ---- shaped icons: built as adaptive icons so they follow the same icon shape as apps ----
+
+    private static final int L = 432; // 108dp adaptive layer at 4x
+
+    private static Bitmap shaped(Context c, Bitmap bg, int bgColor, Bitmap fg) {
+        android.graphics.drawable.Drawable back = bg != null
+                ? new android.graphics.drawable.BitmapDrawable(c.getResources(), bg)
+                : new android.graphics.drawable.ColorDrawable(bgColor);
+        android.graphics.drawable.Drawable front = fg != null
+                ? new android.graphics.drawable.BitmapDrawable(c.getResources(), fg)
+                : new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
+        android.graphics.drawable.AdaptiveIconDrawable d =
+                new android.graphics.drawable.AdaptiveIconDrawable(back, front);
+        try (com.android.launcher3.icons.LauncherIcons li =
+                     com.android.launcher3.icons.LauncherIcons.obtain(c)) {
+            return li.createBadgedIconBitmap(d, Process.myUserHandle(),
+                    android.os.Build.VERSION.SDK_INT).icon;
+        }
+    }
+
+    private static Bitmap shapedFolder(Context c) {
+        Bitmap fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(fg);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xCCFFFFFF);
+        cv.drawRoundRect(new RectF(126, 138, 232, 198), 14, 14, p);
+        p.setColor(Color.WHITE);
+        cv.drawRoundRect(new RectF(114, 166, 318, 292), 20, 20, p);
+        return shaped(c, null, 0xFFF9A825, fg);
+    }
+
+    private static Bitmap shapedFile(Context c, File f) {
+        Bitmap fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(fg);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float l = 150, t = 112, r = 282, b = 320, fold = 48;
+        p.setColor(Color.WHITE);
+        Path pg = new Path();
+        pg.moveTo(l, t); pg.lineTo(r - fold, t); pg.lineTo(r, t + fold); pg.lineTo(r, b);
+        pg.lineTo(l, b); pg.close();
+        cv.drawPath(pg, p);
+        p.setColor(0xFFCFD8DC);
+        Path fp = new Path();
+        fp.moveTo(r - fold, t); fp.lineTo(r - fold, t + fold); fp.lineTo(r, t + fold); fp.close();
+        cv.drawPath(fp, p);
+        String n = f.getName();
+        int dot = n.lastIndexOf('.');
+        String ext = dot > 0 && !isLink(f) ? n.substring(dot + 1).toUpperCase() : "";
+        if (ext.length() > 4) ext = ext.substring(0, 4);
+        if (!ext.isEmpty()) {
+            p.setColor(0xFF37474F);
+            p.setTextSize(44);
+            p.setFakeBoldText(true);
+            p.setTextAlign(Paint.Align.CENTER);
+            cv.drawText(ext, (l + r) / 2f, b - 36, p);
+        }
+        return shaped(c, null, 0xFF546E7A, fg);
+    }
+
+    private static Bitmap shapedPhoto(Context c, Bitmap src, boolean video) {
+        Bitmap bg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bg);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        // fill the whole layer; the icon shape mask then crops the picture
+        centerCrop(cv, src, new RectF(0, 0, L, L), p);
+        Bitmap fg = null;
+        if (video) {
+            fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
+            Canvas fc = new Canvas(fg);
+            p.setColor(0x99000000);
+            fc.drawCircle(L / 2f, L / 2f, 54, p);
+            p.setColor(Color.WHITE);
+            Path tri = new Path();
+            tri.moveTo(L / 2f - 18, L / 2f - 30);
+            tri.lineTo(L / 2f - 18, L / 2f + 30);
+            tri.lineTo(L / 2f + 34, L / 2f);
+            tri.close();
+            fc.drawPath(tri, p);
+        }
+        return shaped(c, bg, 0, fg);
     }
 
     private static Bitmap decode(File f) {
@@ -468,6 +570,7 @@ public final class DesktopFiles {
     private static Bitmap badge(Bitmap base) {
         Bitmap out = base.copy(Bitmap.Config.ARGB_8888, true);
         Canvas cv = new Canvas(out);
+        cv.scale(out.getWidth() / (float) S, out.getHeight() / (float) S);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         float r = 26, cx = 36, cy = S - 36;
         p.setColor(Color.WHITE);
@@ -526,11 +629,15 @@ public final class DesktopFiles {
                 File dir = root(c);
                 Set<String> have = new HashSet<>();
                 final Set<Integer> gone = new HashSet<>();
+                // icons are now drawn in the system icon shape: rebuild the old ones once
+                final android.content.SharedPreferences sp =
+                        c.getSharedPreferences("dl_files", Context.MODE_PRIVATE);
+                final boolean rebuild = !sp.getBoolean("shaped_icons_v1", false);
                 synchronized (dataModel) {
                     for (ItemInfo it : dataModel.itemsIdMap) {
                         if (!isDesktopItem(it)) continue;
                         File f = fileOf(it);
-                        if (f.exists()) have.add(f.getAbsolutePath());
+                        if (f.exists() && !rebuild) have.add(f.getAbsolutePath());
                         else gone.add(it.id);
                     }
                 }
@@ -540,6 +647,7 @@ public final class DesktopFiles {
                         add.add(Pair.create(makeItem(c, f), null));
                     }
                 }
+                if (rebuild) sp.edit().putBoolean("shaped_icons_v1", true).apply();
                 if (!gone.isEmpty()) {
                     deleteAndBindComponentsRemoved((info, cn) -> gone.contains(info.id));
                 }

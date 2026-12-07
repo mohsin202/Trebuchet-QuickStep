@@ -63,6 +63,13 @@ public class DesktopFolderActivity extends Activity {
         title.setTextSize(20);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView ext = new TextView(this);
+        ext.setText("\u2197");
+        ext.setTextColor(Color.WHITE);
+        ext.setTextSize(24);
+        ext.setGravity(Gravity.CENTER);
+        ext.setOnClickListener(v -> DesktopFiles.openExternal(this, mDir));
+        bar.addView(ext, new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView plus = new TextView(this);
         plus.setText("+");
         plus.setTextColor(Color.WHITE);

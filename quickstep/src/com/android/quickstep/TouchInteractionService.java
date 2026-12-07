@@ -806,6 +806,13 @@ public class TouchInteractionService extends Service
     private InputConsumer createOtherActivityInputConsumer(GestureState gestureState,
             MotionEvent event) {
 
+        if (mOverviewComponentObserver.isHomeAndOverviewSame()
+                && gestureState.getActivityInterface() instanceof LauncherActivityInterface
+                && ((LauncherActivityInterface) gestureState.getActivityInterface())
+                        .isEventOverTaskbarIcons(event)) {
+            // Touches on the taskbar's icon area scroll the icons instead of switching apps.
+            return getDefaultInputConsumer();
+        }
         final AbsSwipeUpHandler.Factory factory = getSwipeUpHandlerFactory();
         final boolean shouldDefer = !mOverviewComponentObserver.isHomeAndOverviewSame()
                 || gestureState.getActivityInterface().deferStartingActivity(mDeviceState, event);

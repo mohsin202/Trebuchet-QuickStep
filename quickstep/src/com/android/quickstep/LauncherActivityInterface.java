@@ -320,6 +320,12 @@ public final class LauncherActivityInterface extends
         return state.getWorkspaceScrimColor(launcher);
     }
 
+    /** True if the touch is over the scrollable taskbar icon area (not the gesture strip). */
+    public boolean isEventOverTaskbarIcons(MotionEvent ev) {
+        LauncherTaskbarUIController uiController = getTaskbarController();
+        return uiController != null && uiController.isEventOverAnyTaskbarItem(ev);
+    }
+
     @Override
     public boolean deferStartingActivity(RecentsAnimationDeviceState deviceState, MotionEvent ev) {
         LauncherTaskbarUIController uiController = getTaskbarController();

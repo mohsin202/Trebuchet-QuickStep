@@ -806,9 +806,10 @@ public class TouchInteractionService extends Service
     private InputConsumer createOtherActivityInputConsumer(GestureState gestureState,
             MotionEvent event) {
 
+        final Object activityInterface = gestureState.getActivityInterface();
         if (mOverviewComponentObserver.isHomeAndOverviewSame()
-                && gestureState.getActivityInterface() instanceof LauncherActivityInterface
-                && ((LauncherActivityInterface) gestureState.getActivityInterface())
+                && activityInterface instanceof LauncherActivityInterface
+                && ((LauncherActivityInterface) activityInterface)
                         .isEventOverTaskbarIcons(event)) {
             // Touches on the taskbar's icon area scroll the icons instead of switching apps.
             return getDefaultInputConsumer();

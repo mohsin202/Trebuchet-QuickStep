@@ -107,40 +107,60 @@ public final class SearchRows {
     }
 
     private static void showFileMenu(View anchor, File f) {
-        Context c = anchor.getContext();
-        PopupMenu m = new PopupMenu(c, anchor);
-        m.getMenu().add(0, 1, 0, R.string.dl_copy);
-        m.getMenu().add(0, 2, 1, R.string.dl_cut);
+        final Context c = anchor.getContext();
+        final java.util.List<Object[]> items = new java.util.ArrayList<>();
+        items.add(new Object[] {R.drawable.ic_dl_copy, R.string.dl_copy,
+                (Runnable) () -> DesktopFiles.setClip(f, false)});
+        items.add(new Object[] {R.drawable.ic_dl_cut, R.string.dl_cut,
+                (Runnable) () -> DesktopFiles.setClip(f, true)});
         if (f.isDirectory() && DesktopFiles.hasClip()) {
-            m.getMenu().add(0, 3, 2, R.string.dl_paste);
+            items.add(new Object[] {R.drawable.ic_dl_paste, R.string.dl_paste,
+                    (Runnable) () -> { DesktopFiles.paste(f); DesktopFiles.syncHome(c); }});
         }
         String rootPath = DesktopFiles.root(c).getAbsolutePath() + File.separator;
         if (!f.getAbsolutePath().startsWith(rootPath)) {
-            m.getMenu().add(0, 4, 3, R.string.dl_shortcut);
-        }
-        m.getMenu().add(0, 5, 4, R.string.dl_rename);
-        m.getMenu().add(0, 6, 5, R.string.dl_delete);
-        m.setOnMenuItemClickListener(i -> {
-            switch (i.getItemId()) {
-                case 1: DesktopFiles.setClip(f, false); break;
-                case 2: DesktopFiles.setClip(f, true); break;
-                case 3: DesktopFiles.paste(f); DesktopFiles.syncHome(c); break;
-                case 4:
-                    DesktopFiles.createShortcut(c, f);
-                    DesktopFiles.syncHome(c);
-                    break;
-                case 5:
-                    DesktopFiles.askName(c, c.getString(R.string.dl_rename), f.getName(), n -> {
-                        DesktopFiles.rename(f, n);
+            items.add(new Object[] {R.drawable.ic_dl_new, R.string.dl_shortcut,
+                    (Runnable) () -> {
+                        DesktopFiles.createShortcut(c, f);
                         DesktopFiles.syncHome(c);
-                    });
-                    break;
-                default:
-                    DesktopFiles.delete(f);
+                    }});
+        }
+        items.add(new Object[] {R.drawable.ic_dl_rename, R.string.dl_rename, (Runnable) () ->
+                DesktopFiles.askName(c, c.getString(R.string.dl_rename), f.getName(), n -> {
+                    DesktopFiles.rename(f, n);
                     DesktopFiles.syncHome(c);
-            }
-            return true;
-        });
-        m.show();
+                })});
+        items.add(new Object[] {R.drawable.ic_dl_delete, R.string.dl_delete, (Runnable) () -> {
+            DesktopFiles.delete(f);
+            DesktopFiles.syncHome(c);
+        }});
+
+        final float d = c.getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout box = new android.widget.LinearLayout(c);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final android.widget.PopupWindow pw = new android.widget.PopupWindow(box,
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        pw.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        pw.setElevation(8 * d);
+        android.view.LayoutInflater inf = android.view.LayoutInflater.from(c);
+        for (Object[] it : items) {
+            com.android.launcher3.shortcuts.DeepShortcutView v =
+                    (com.android.launcher3.shortcuts.DeepShortcutView)
+                            inf.inflate(R.layout.system_shortcut, box, false);
+            v.setBackgroundResource(R.drawable.single_item_primary);
+            v.getIconView().setBackgroundResource((Integer) it[0]);
+            v.getBubbleText().setText((Integer) it[1]);
+            final Runnable run = (Runnable) it[2];
+            v.setOnClickListener(x -> {
+                pw.dismiss();
+                run.run();
+            });
+            android.widget.LinearLayout.LayoutParams lp =
+                    (android.widget.LinearLayout.LayoutParams) v.getLayoutParams();
+            lp.bottomMargin = Math.round(4 * d);
+            box.addView(v, lp);
+        }
+        box.setPadding(Math.round(4 * d), Math.round(4 * d), Math.round(4 * d), 0);
+        pw.showAsDropDown(anchor, Math.round(24 * d), -anchor.getHeight() / 2);
     }
 }

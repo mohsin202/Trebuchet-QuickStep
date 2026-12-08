@@ -245,41 +245,50 @@ public final class DesktopFiles {
         return i;
     }
 
-    /** Asks which app should show the folder (Desktop Files, DocumentsUI, ... or the launcher). */
+    /** Asks which app should show the folder, with Android's own chooser. */
     public static void chooseFolderApp(final Context c, final File dir, boolean withOwn) {
         final PackageManager pm = c.getPackageManager();
-        final List<Intent> intents = new ArrayList<>();
-        final List<CharSequence> labels = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
+        List<Intent> initial = new ArrayList<>();
         try {
-            for (Intent v : folderVariants(c, dir)) {
-                for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(v, 0)) {
-                    String pkg = r.activityInfo.packageName;
-                    if (pkg.equals(c.getPackageName()) || !seen.add(pkg)) continue;
-                    Intent x = new Intent(v);
-                    x.setComponent(new android.content.ComponentName(pkg, r.activityInfo.name));
-                    intents.add(x);
-                    labels.add(r.loadLabel(pm));
-                }
+            // Desktop Files app: its own action, the folder path as extra (no uri grant needed)
+            Intent open = new Intent("com.android.desktopfiles.OPEN")
+                    .setPackage("com.android.desktopfiles")
+                    .putExtra("path", dir.getAbsolutePath())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+                            | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            android.content.pm.ResolveInfo r = pm.resolveActivity(open, 0);
+            if (r != null) {
+                initial.add(new android.content.pm.LabeledIntent(open, "com.android.desktopfiles",
+                        r.loadLabel(pm), r.getIconResource()));
             }
         } catch (Throwable ignored) { }
         if (withOwn) {
-            intents.add(folderIntent(c, dir));
-            labels.add(c.getString(R.string.dl_open_in_launcher));
+            initial.add(new android.content.pm.LabeledIntent(folderIntent(c, dir),
+                    c.getPackageName(), c.getString(R.string.dl_open_in_launcher), 0));
         }
-        if (intents.isEmpty()) {
+        Intent view;
+        try {
+            List<Intent> vs = folderVariants(c, dir);
+            view = vs.get(0);
+        } catch (Throwable t) {
+            view = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(dir),
+                    "resource/folder");
+        }
+        Intent chooser = Intent.createChooser(view, dir.getName());
+        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, initial.toArray(new Intent[0]));
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            c.startActivity(chooser);
+        } catch (Throwable e) {
+            android.util.Log.e("DesktopFiles", "folder chooser failed", e);
+            if (withOwn) {
+                try {
+                    c.startActivity(folderIntent(c, dir));
+                    return;
+                } catch (Throwable ignored) { }
+            }
             Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
-            return;
         }
-        if (!(c instanceof android.app.Activity) || intents.size() == 1) {
-            launchFolder(c, intents.get(0), labels.get(0));
-            return;
-        }
-        new AlertDialog.Builder(c)
-                .setTitle(dir.getName())
-                .setItems(labels.toArray(new CharSequence[0]),
-                        (d, i) -> launchFolder(c, intents.get(i), labels.get(i)))
-                .show();
     }
 
     private static List<Intent> folderVariants(Context c, File dir) throws Exception {
@@ -304,23 +313,6 @@ public final class DesktopFiles {
             out.add(f);
         }
         return out;
-    }
-
-    private static void launchFolder(Context c, Intent i, CharSequence label) {
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION
-                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-        android.os.StrictMode.VmPolicy old = android.os.StrictMode.getVmPolicy();
-        try {
-            // file:// uris are fine for these file managers
-            android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build());
-            c.startActivity(i);
-        } catch (Throwable e) {
-            android.util.Log.e("DesktopFiles", "open folder failed in " + label, e);
-            Toast.makeText(c, label + ": " + e.getClass().getSimpleName(),
-                    Toast.LENGTH_LONG).show();
-        } finally {
-            android.os.StrictMode.setVmPolicy(old);
-        }
     }
 
     /** Optional: the same folder in an installed Files app / DocumentsUI. */
@@ -515,58 +507,59 @@ public final class DesktopFiles {
     }
 
     private static Bitmap shapedPhoto(Context c, Bitmap src, boolean video) {
-        Bitmap bg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(bg);
+        // The whole picture stays visible (fitted, not cropped) inside the icon shape.
+        Bitmap fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(fg);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        // fill the whole layer; the icon shape mask then crops the picture
-        centerCrop(cv, src, new RectF(0, 0, L, L), p);
-        Bitmap fg = null;
+        final float box = L * 62f / 108f;
+        float sc = Math.min(box / src.getWidth(), box / src.getHeight());
+        float w = src.getWidth() * sc, h = src.getHeight() * sc;
+        RectF pic = new RectF((L - w) / 2f, (L - h) / 2f, (L + w) / 2f, (L + h) / 2f);
+        if (!video) {
+            p.setColor(Color.WHITE);
+            float m = L * 2.5f / 108f;
+            cv.drawRoundRect(new RectF(pic.left - m, pic.top - m, pic.right + m, pic.bottom + m),
+                    m, m, p);
+        }
+        cv.drawBitmap(src, null, pic, p);
         if (video) {
-            fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
-            Canvas fc = new Canvas(fg);
-            // visible window of an adaptive icon is the middle 72/108 of the layer
-            final float lo = L * 18f / 108f, hi = L * 90f / 108f, band = L * 13f / 108f;
             final boolean landscape = src.getWidth() >= src.getHeight();
+            final float band = L * 9f / 108f;
+            float hole = band * 0.46f, step = hole * 2.3f;
             Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
-            q.setColor(0xE6101010);
-            RectF b1, b2;
+            q.setColor(0xFFE8E8E8);
             if (landscape) {
-                b1 = new RectF(lo, lo, hi, lo + band);
-                b2 = new RectF(lo, hi - band, hi, hi);
+                float y1 = pic.top - band / 2f, y2 = pic.bottom + band / 2f;
+                for (float x = pic.left + step / 2; x < pic.right - hole; x += step) {
+                    cv.drawRoundRect(new RectF(x, y1 - hole / 2, x + hole, y1 + hole / 2), 3, 3, q);
+                    cv.drawRoundRect(new RectF(x, y2 - hole / 2, x + hole, y2 + hole / 2), 3, 3, q);
+                }
             } else {
-                b1 = new RectF(lo, lo, lo + band, hi);
-                b2 = new RectF(hi - band, lo, hi, hi);
-            }
-            fc.drawRect(b1, q);
-            fc.drawRect(b2, q);
-            q.setColor(Color.WHITE);
-            float hole = band * 0.42f, step = hole * 2.2f;
-            for (RectF b : new RectF[] {b1, b2}) {
-                if (landscape) {
-                    float cy = (b.top + b.bottom) / 2f;
-                    for (float x = b.left + step / 2; x < b.right - hole; x += step) {
-                        fc.drawRoundRect(new RectF(x, cy - hole / 2, x + hole, cy + hole / 2),
-                                3, 3, q);
-                    }
-                } else {
-                    float cx = (b.left + b.right) / 2f;
-                    for (float y = b.top + step / 2; y < b.bottom - hole; y += step) {
-                        fc.drawRoundRect(new RectF(cx - hole / 2, y, cx + hole / 2, y + hole),
-                                3, 3, q);
-                    }
+                float x1 = pic.left - band / 2f, x2 = pic.right + band / 2f;
+                for (float y = pic.top + step / 2; y < pic.bottom - hole; y += step) {
+                    cv.drawRoundRect(new RectF(x1 - hole / 2, y, x1 + hole / 2, y + hole), 3, 3, q);
+                    cv.drawRoundRect(new RectF(x2 - hole / 2, y, x2 + hole / 2, y + hole), 3, 3, q);
                 }
             }
             q.setColor(0x99000000);
-            fc.drawCircle(L / 2f, L / 2f, 46, q);
+            cv.drawCircle(L / 2f, L / 2f, 46, q);
             q.setColor(Color.WHITE);
             Path tri = new Path();
             tri.moveTo(L / 2f - 14, L / 2f - 26);
             tri.lineTo(L / 2f - 14, L / 2f + 26);
             tri.lineTo(L / 2f + 28, L / 2f);
             tri.close();
-            fc.drawPath(tri, q);
+            cv.drawPath(tri, q);
         }
-        return shaped(c, bg, 0, fg);
+        boolean themed = false;
+        try {
+            themed = com.android.launcher3.util.Themes.isThemedIconEnabled(c);
+        } catch (Throwable ignored) { }
+        // video: black, or a dark Material You tone when themed icons are on
+        int back = video
+                ? (themed ? tone(c, android.R.color.system_accent2_800, 0xFF2C3E55) : 0xFF161616)
+                : tone(c, android.R.color.system_accent2_100, 0xFFDCE3EF);
+        return shaped(c, null, back, fg);
     }
 
     private static Bitmap decode(File f) {
@@ -730,7 +723,11 @@ public final class DesktopFiles {
 
     public static WorkspaceItemInfo makeItem(Context c, File f) {
         WorkspaceItemInfo w = new WorkspaceItemInfo();
-        w.title = displayName(f);
+        // long names (brackets, mixed scripts) made the home label drift to one side:
+        // keep the label short and left-to-right so it stays centred under the icon
+        String shown = displayName(f);
+        if (shown.length() > 18) shown = shown.substring(0, 17).trim() + "\u2026";
+        w.title = "\u200E" + shown;
         w.user = Process.myUserHandle();
         // Marker intent: it resolves to no activity (so the model does not treat it as a
         // system app and drop it); ItemClickHandler opens the file itself.
@@ -755,7 +752,7 @@ public final class DesktopFiles {
                 // icons are now drawn in the system icon shape: rebuild the old ones once
                 final android.content.SharedPreferences sp =
                         c.getSharedPreferences("dl_files", Context.MODE_PRIVATE);
-                final boolean rebuild = !sp.getBoolean("shaped_icons_v1", false);
+                final boolean rebuild = !sp.getBoolean("shaped_icons_v3", false);
                 synchronized (dataModel) {
                     for (ItemInfo it : dataModel.itemsIdMap) {
                         if (!isDesktopItem(it)) continue;
@@ -770,7 +767,7 @@ public final class DesktopFiles {
                         add.add(Pair.create(makeItem(c, f), null));
                     }
                 }
-                if (rebuild) sp.edit().putBoolean("shaped_icons_v1", true).apply();
+                if (rebuild) sp.edit().putBoolean("shaped_icons_v3", true).apply();
                 if (!gone.isEmpty()) {
                     deleteAndBindComponentsRemoved((info, cn) -> gone.contains(info.id));
                 }

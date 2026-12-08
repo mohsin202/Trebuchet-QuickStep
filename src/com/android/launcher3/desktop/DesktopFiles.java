@@ -208,6 +208,15 @@ public final class DesktopFiles {
         int dot = n.lastIndexOf('.');
         String m = dot > 0 ? MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(n.substring(dot + 1).toLowerCase()) : null;
+        if (m == null && dot > 0) {
+            switch (n.substring(dot + 1).toLowerCase()) {
+                case "apk": case "apks": case "xapk":
+                    m = "application/vnd.android.package-archive"; break;
+                case "txt": case "log": case "md": case "json": case "xml": case "csv":
+                    m = "text/plain"; break;
+                default: break;
+            }
+        }
         return m != null ? m : "*/*";
     }
 
@@ -524,7 +533,19 @@ public final class DesktopFiles {
         try {
             c.startActivity(openIntent(c, f));
         } catch (Exception e) {
-            Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
+            // no app for the exact type: offer every app that can take the file
+            try {
+                Uri u = uriFor(real);
+                Intent g = new Intent(Intent.ACTION_VIEW);
+                g.setDataAndType(u, "*/*");
+                g.setClipData(android.content.ClipData.newRawUri("", u));
+                g.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent ch = Intent.createChooser(g, real.getName());
+                ch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(ch);
+            } catch (Exception e2) {
+                Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -618,58 +639,66 @@ public final class DesktopFiles {
     }
 
     private static Bitmap shapedPhoto(Context c, Bitmap src, boolean video) {
-        // The whole picture stays visible (fitted, not cropped) inside the icon shape.
+        // Same drawing as the Desktop Launcher (Thumbs.kt): photo fitted whole, video = film strip.
         Bitmap fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(fg);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        final float box = L * 62f / 108f;
-        float sc = Math.min(box / src.getWidth(), box / src.getHeight());
-        float w = src.getWidth() * sc, h = src.getHeight() * sc;
-        RectF pic = new RectF((L - w) / 2f, (L - h) / 2f, (L + w) / 2f, (L + h) / 2f);
-        if (!video) {
-            p.setColor(Color.WHITE);
-            float m = L * 2.5f / 108f;
-            cv.drawRoundRect(new RectF(pic.left - m, pic.top - m, pic.right + m, pic.bottom + m),
-                    m, m, p);
-        }
-        cv.drawBitmap(src, null, pic, p);
-        if (video) {
-            final boolean landscape = src.getWidth() >= src.getHeight();
-            final float band = L * 9f / 108f;
-            float hole = band * 0.46f, step = hole * 2.3f;
-            Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
-            q.setColor(0xFFE8E8E8);
-            if (landscape) {
-                float y1 = pic.top - band / 2f, y2 = pic.bottom + band / 2f;
-                for (float x = pic.left + step / 2; x < pic.right - hole; x += step) {
-                    cv.drawRoundRect(new RectF(x, y1 - hole / 2, x + hole, y1 + hole / 2), 3, 3, q);
-                    cv.drawRoundRect(new RectF(x, y2 - hole / 2, x + hole, y2 + hole / 2), 3, 3, q);
-                }
-            } else {
-                float x1 = pic.left - band / 2f, x2 = pic.right + band / 2f;
-                for (float y = pic.top + step / 2; y < pic.bottom - hole; y += step) {
-                    cv.drawRoundRect(new RectF(x1 - hole / 2, y, x1 + hole / 2, y + hole), 3, 3, q);
-                    cv.drawRoundRect(new RectF(x2 - hole / 2, y, x2 + hole / 2, y + hole), 3, 3, q);
-                }
-            }
-            q.setColor(0x99000000);
-            cv.drawCircle(L / 2f, L / 2f, 46, q);
-            q.setColor(Color.WHITE);
-            Path tri = new Path();
-            tri.moveTo(L / 2f - 14, L / 2f - 26);
-            tri.lineTo(L / 2f - 14, L / 2f + 26);
-            tri.lineTo(L / 2f + 28, L / 2f);
-            tri.close();
-            cv.drawPath(tri, q);
-        }
         boolean themed = false;
         try {
             themed = com.android.launcher3.util.Themes.isThemedIconEnabled(c);
         } catch (Throwable ignored) { }
-        // video: black, or a dark Material You tone when themed icons are on
-        int back = video
-                ? (themed ? tone(c, android.R.color.system_accent2_800, 0xFF2C3E55) : 0xFF161616)
-                : tone(c, android.R.color.system_accent2_100, 0xFFDCE3EF);
+        final float s = L * 0.74f / 1.5f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        if (!video) {
+            float sc = Math.min(s / src.getWidth(), s / src.getHeight());
+            float w = src.getWidth() * sc, h = src.getHeight() * sc;
+            float l = (L - w) / 2f, t = (L - h) / 2f;
+            android.graphics.Shader sh = new android.graphics.BitmapShader(src,
+                    android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.setScale(sc, sc);
+            m.postTranslate(l, t);
+            sh.setLocalMatrix(m);
+            p.setShader(sh);
+            float r = s * 0.06f;
+            cv.drawRoundRect(new RectF(l, t, l + w, t + h), r, r, p);
+        } else {
+            cv.translate((L - s) / 2f, (L - s) / 2f);
+            Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
+            q.setColor(themed ? tone(c, android.R.color.system_accent1_100, 0xFFD3E3FD)
+                    : 0xFFECEFF1);
+            int n = 5;
+            float hw = s * 0.08f;
+            float gap = (s - n * hw) / (n + 1);
+            boolean portrait = src.getHeight() > src.getWidth() * 1.05f;
+            for (int i = 0; i < n; i++) {
+                float x = gap + i * (hw + gap);
+                if (portrait) {
+                    cv.drawRoundRect(new RectF(s * 0.02f, x, s * 0.02f + hw, x + hw),
+                            hw * 0.3f, hw * 0.3f, q);
+                    cv.drawRoundRect(new RectF(s * 0.98f - hw, x, s * 0.98f, x + hw),
+                            hw * 0.3f, hw * 0.3f, q);
+                } else {
+                    cv.drawRoundRect(new RectF(x, s * 0.02f, x + hw, s * 0.02f + hw),
+                            hw * 0.3f, hw * 0.3f, q);
+                    cv.drawRoundRect(new RectF(x, s * 0.98f - hw, x + hw, s * 0.98f),
+                            hw * 0.3f, hw * 0.3f, q);
+                }
+            }
+            RectF r = portrait ? new RectF(s * 0.17f, 0, s * 0.83f, s)
+                    : new RectF(0, s * 0.17f, s, s * 0.83f);
+            float sc = Math.max(r.width() / src.getWidth(), r.height() / src.getHeight());
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.setScale(sc, sc);
+            m.postTranslate(r.left + (r.width() - src.getWidth() * sc) / 2f,
+                    r.top + (r.height() - src.getHeight() * sc) / 2f);
+            android.graphics.Shader sh = new android.graphics.BitmapShader(src,
+                    android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+            sh.setLocalMatrix(m);
+            p.setShader(sh);
+            cv.drawRoundRect(r, s * 0.05f, s * 0.05f, p);
+        }
+        int back = themed ? tone(c, android.R.color.system_accent2_800, 0xFF2C3E55)
+                : (video ? 0xFF161616 : 0xFF263238);
         return shaped(c, null, back, fg);
     }
 
@@ -863,7 +892,7 @@ public final class DesktopFiles {
                 // icons are now drawn in the system icon shape: rebuild the old ones once
                 final android.content.SharedPreferences sp =
                         c.getSharedPreferences("dl_files", Context.MODE_PRIVATE);
-                final boolean rebuild = !sp.getBoolean("shaped_icons_v3", false);
+                final boolean rebuild = !sp.getBoolean("shaped_icons_v4", false);
                 synchronized (dataModel) {
                     for (ItemInfo it : dataModel.itemsIdMap) {
                         if (!isDesktopItem(it)) continue;
@@ -878,7 +907,7 @@ public final class DesktopFiles {
                         add.add(Pair.create(makeItem(c, f), null));
                     }
                 }
-                if (rebuild) sp.edit().putBoolean("shaped_icons_v3", true).apply();
+                if (rebuild) sp.edit().putBoolean("shaped_icons_v4", true).apply();
                 if (!gone.isEmpty()) {
                     deleteAndBindComponentsRemoved((info, cn) -> gone.contains(info.id));
                 }
@@ -1047,6 +1076,7 @@ public final class DesktopFiles {
                 "Music"}) {
             roots.add(new File(ext, n));
         }
+        deadline = System.currentTimeMillis() + 700;
         for (File r : roots) {
             walk(r, ql, out, seen, max, 0);
             if (out.size() >= max) break;
@@ -1054,9 +1084,11 @@ public final class DesktopFiles {
         return out;
     }
 
+    private static volatile long deadline;
+
     private static void walk(File dir, String ql, List<File> out, Set<String> seen, int max,
             int depth) {
-        if (depth > 4 || out.size() >= max) return;
+        if (depth > 4 || out.size() >= max || System.currentTimeMillis() > deadline) return;
         File[] kids = dir.listFiles();
         if (kids == null) return;
         for (File k : kids) {

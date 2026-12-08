@@ -88,7 +88,7 @@ public final class DesktopSearch {
         return b;
     }
 
-    public static List<AdapterItem> build(Context c, String query) {
+    public static List<AdapterItem> build(Context c, String query, boolean withFiles) {
         String q = query.trim();
         String ql = q.toLowerCase();
         List<AdapterItem> out = new ArrayList<>();
@@ -144,7 +144,7 @@ public final class DesktopSearch {
         }
 
         // Files (folders first)
-        List<File> files = DesktopFiles.search(c, q, 40);
+        List<File> files = withFiles ? DesktopFiles.search(c, q, 40) : new ArrayList<File>();
         if (!files.isEmpty()) {
             List<File> dirs = new ArrayList<>(), plain = new ArrayList<>();
             for (File f : files) (f.isDirectory() ? dirs : plain).add(f);

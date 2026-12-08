@@ -245,12 +245,15 @@ public final class DesktopFiles {
         return i;
     }
 
-    /** Asks which app should show the folder, with Android's own chooser. */
+    /** Asks which app should show the folder: a bottom sheet like Android's "Open with". */
     public static void chooseFolderApp(final Context c, final File dir, boolean withOwn) {
         final PackageManager pm = c.getPackageManager();
-        List<Intent> initial = new ArrayList<>();
+        final List<Intent> intents = new ArrayList<>();
+        final List<CharSequence> labels = new ArrayList<>();
+        final List<android.graphics.drawable.Drawable> icons = new ArrayList<>();
         try {
-            // Desktop Files app: its own action, the folder path as extra (no uri grant needed)
+            // Desktop Files: its own action with the folder path (the plain VIEW intent would
+            // send it to the "connected phone" screen instead)
             Intent open = new Intent("com.android.desktopfiles.OPEN")
                     .setPackage("com.android.desktopfiles")
                     .putExtra("path", dir.getAbsolutePath())
@@ -258,36 +261,119 @@ public final class DesktopFiles {
                             | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
             android.content.pm.ResolveInfo r = pm.resolveActivity(open, 0);
             if (r != null) {
-                initial.add(new android.content.pm.LabeledIntent(open, "com.android.desktopfiles",
-                        r.loadLabel(pm), r.getIconResource()));
+                intents.add(open);
+                labels.add(r.loadLabel(pm));
+                icons.add(r.loadIcon(pm));
+            }
+        } catch (Throwable ignored) { }
+        try {
+            Set<String> seen = new HashSet<>();
+            seen.add("com.android.desktopfiles");
+            seen.add(c.getPackageName());
+            for (Intent v : folderVariants(c, dir)) {
+                for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(v, 0)) {
+                    String pkg = r.activityInfo.packageName;
+                    if (!seen.add(pkg)) continue;
+                    Intent x = new Intent(v);
+                    x.setComponent(new android.content.ComponentName(pkg, r.activityInfo.name));
+                    x.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    intents.add(x);
+                    labels.add(r.loadLabel(pm));
+                    icons.add(r.loadIcon(pm));
+                }
             }
         } catch (Throwable ignored) { }
         if (withOwn) {
-            initial.add(new android.content.pm.LabeledIntent(folderIntent(c, dir),
-                    c.getPackageName(), c.getString(R.string.dl_open_in_launcher), 0));
-        }
-        Intent view;
-        try {
-            List<Intent> vs = folderVariants(c, dir);
-            view = vs.get(0);
-        } catch (Throwable t) {
-            view = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(dir),
-                    "resource/folder");
-        }
-        Intent chooser = Intent.createChooser(view, dir.getName());
-        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, initial.toArray(new Intent[0]));
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            c.startActivity(chooser);
-        } catch (Throwable e) {
-            android.util.Log.e("DesktopFiles", "folder chooser failed", e);
-            if (withOwn) {
-                try {
-                    c.startActivity(folderIntent(c, dir));
-                    return;
-                } catch (Throwable ignored) { }
+            Intent own = folderIntent(c, dir);
+            own.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            intents.add(own);
+            labels.add(c.getString(R.string.dl_open_in_launcher));
+            try {
+                icons.add(pm.getApplicationIcon(c.getPackageName()));
+            } catch (Exception e) {
+                icons.add(null);
             }
+        }
+        if (intents.isEmpty()) {
             Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!(c instanceof android.app.Activity)) {
+            startFolder(c, intents.get(0));
+            return;
+        }
+        final boolean night = (c.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        final int sheet = night ? 0xFF2B2D31 : 0xFFEFEFF4;
+        final int text = night ? 0xFFE8EAED : 0xFF1F1F1F;
+        final float d = c.getResources().getDisplayMetrics().density;
+        final android.app.Dialog dlg = new android.app.Dialog(c,
+                android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        android.widget.LinearLayout col = new android.widget.LinearLayout(c);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setColor(sheet);
+        bg.setCornerRadii(new float[] {28 * d, 28 * d, 28 * d, 28 * d, 0, 0, 0, 0});
+        col.setBackground(bg);
+        col.setPadding(Math.round(8 * d), Math.round(20 * d), Math.round(8 * d),
+                Math.round(24 * d));
+        android.widget.TextView title = new android.widget.TextView(c);
+        title.setText(dir.getName());
+        title.setTextColor(text);
+        title.setTextSize(18);
+        title.setPadding(Math.round(16 * d), 0, Math.round(16 * d), Math.round(12 * d));
+        col.addView(title);
+        for (int i = 0; i < intents.size(); i++) {
+            final Intent it = intents.get(i);
+            android.widget.LinearLayout row = new android.widget.LinearLayout(c);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(Math.round(16 * d), 0, Math.round(16 * d), 0);
+            android.util.TypedValue tv = new android.util.TypedValue();
+            if (c.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+                row.setBackgroundResource(tv.resourceId);
+            }
+            android.widget.ImageView iv = new android.widget.ImageView(c);
+            iv.setImageDrawable(icons.get(i));
+            row.addView(iv, new android.widget.LinearLayout.LayoutParams(
+                    Math.round(40 * d), Math.round(40 * d)));
+            android.widget.TextView tx = new android.widget.TextView(c);
+            tx.setText(labels.get(i));
+            tx.setTextColor(text);
+            tx.setTextSize(16);
+            tx.setPadding(Math.round(16 * d), 0, 0, 0);
+            row.addView(tx);
+            row.setOnClickListener(x -> {
+                dlg.dismiss();
+                startFolder(c, it);
+            });
+            col.addView(row, new android.widget.LinearLayout.LayoutParams(
+                    ViewGroupLP.MATCH, Math.round(60 * d)));
+        }
+        dlg.setContentView(col);
+        android.view.Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+            w.setGravity(android.view.Gravity.BOTTOM);
+            w.setLayout(ViewGroupLP.MATCH, ViewGroupLP.WRAP);
+            w.setDimAmount(0.5f);
+        }
+        dlg.show();
+    }
+
+    private static final class ViewGroupLP {
+        static final int MATCH = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+        static final int WRAP = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+    }
+
+    private static void startFolder(Context c, Intent i) {
+        try {
+            c.startActivity(i);
+        } catch (Throwable e) {
+            android.util.Log.e("DesktopFiles", "open folder failed", e);
+            Toast.makeText(c, e.getClass().getSimpleName(), Toast.LENGTH_LONG).show();
         }
     }
 

@@ -2,6 +2,7 @@ package com.android.launcher3.desktop;
 
 import android.content.Context;
 import android.content.res.TypedArray;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
@@ -136,18 +137,60 @@ public final class SearchRows {
         }});
 
         final float d = c.getResources().getDisplayMetrics().density;
+        final int color = com.android.launcher3.util.Themes.getAttrColor(c, R.attr.popupColorPrimary);
+        final int itemH = Math.round(56 * d);
+        final int gap = Math.round(4 * d);
+        final int arrowH = Math.round(10 * d);
+        final int arrowW = Math.round(12 * d);
+        final int arrowStart = Math.round(20 * d);
+
+        int[] loc = new int[2];
+        anchor.getLocationOnScreen(loc);
+        final int popupH = items.size() * (itemH + gap) + arrowH;
+        final boolean above = loc[1] - popupH > Math.round(72 * d);
+
         android.widget.LinearLayout box = new android.widget.LinearLayout(c);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         final android.widget.PopupWindow pw = new android.widget.PopupWindow(box,
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         pw.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         pw.setElevation(8 * d);
+
+        final Paint arrowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        arrowPaint.setColor(color);
+        View arrow = new View(c) {
+            @Override
+            protected void onDraw(android.graphics.Canvas cv) {
+                android.graphics.Path t = new android.graphics.Path();
+                if (above) {   // points down to the icon
+                    t.moveTo(0, 0); t.lineTo(getWidth(), 0); t.lineTo(getWidth() / 2f, getHeight());
+                } else {       // points up to the icon
+                    t.moveTo(0, getHeight()); t.lineTo(getWidth(), getHeight());
+                    t.lineTo(getWidth() / 2f, 0);
+                }
+                t.close();
+                cv.drawPath(t, arrowPaint);
+            }
+        };
+        android.widget.LinearLayout.LayoutParams alp =
+                new android.widget.LinearLayout.LayoutParams(arrowW, arrowH);
+        alp.setMarginStart(arrowStart);
+
+        if (!above) box.addView(arrow, alp);
         android.view.LayoutInflater inf = android.view.LayoutInflater.from(c);
-        for (Object[] it : items) {
+        final float big = 16 * d, small = 4 * d;
+        for (int n = 0; n < items.size(); n++) {
+            Object[] it = items.get(n);
             com.android.launcher3.shortcuts.DeepShortcutView v =
                     (com.android.launcher3.shortcuts.DeepShortcutView)
                             inf.inflate(R.layout.system_shortcut, box, false);
-            v.setBackgroundResource(R.drawable.single_item_primary);
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setColor(color);
+            float top = n == 0 ? big : small;
+            float bottom = n == items.size() - 1 ? big : small;
+            bg.setCornerRadii(new float[] {top, top, top, top, bottom, bottom, bottom, bottom});
+            v.setBackground(bg);
             v.getIconView().setBackgroundResource((Integer) it[0]);
             v.getBubbleText().setText((Integer) it[1]);
             final Runnable run = (Runnable) it[2];
@@ -157,10 +200,15 @@ public final class SearchRows {
             });
             android.widget.LinearLayout.LayoutParams lp =
                     (android.widget.LinearLayout.LayoutParams) v.getLayoutParams();
-            lp.bottomMargin = Math.round(4 * d);
+            lp.bottomMargin = n == items.size() - 1 ? 0 : gap;
             box.addView(v, lp);
         }
-        box.setPadding(Math.round(4 * d), Math.round(4 * d), Math.round(4 * d), 0);
-        pw.showAsDropDown(anchor, Math.round(24 * d), -anchor.getHeight() / 2);
+        if (above) box.addView(arrow, alp);
+
+        int x = loc[0] + anchor.getWidth() / 2 - arrowStart - arrowW / 2;
+        int screenW = c.getResources().getDisplayMetrics().widthPixels;
+        x = Math.max(Math.round(8 * d), Math.min(x, screenW - Math.round(224 * d)));
+        int y = above ? loc[1] - popupH : loc[1] + anchor.getHeight();
+        pw.showAtLocation(anchor.getRootView(), Gravity.NO_GRAVITY, x, y);
     }
 }

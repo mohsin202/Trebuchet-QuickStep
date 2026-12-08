@@ -50,31 +50,52 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
         mResultHandler = new Handler(MAIN_EXECUTOR.getLooper());
     }
 
+    private static final java.util.concurrent.ExecutorService FILES =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Handler mMain = new Handler(android.os.Looper.getMainLooper());
+    private volatile int mGen;
+
     @Override
     public void cancel(boolean interruptActiveRequests) {
         if (interruptActiveRequests) {
+            mGen++;
             mResultHandler.removeCallbacksAndMessages(null);
+            mMain.removeCallbacksAndMessages(null);
         }
     }
 
     @Override
     public void doSearch(String query, SearchCallback<AdapterItem> callback) {
+        final int gen = ++mGen;
+        final Context c = mAppState.getContext().getApplicationContext();
         mAppState.getModel().enqueueModelUpdateTask(new BaseModelUpdateTask() {
             @Override
             public void execute(LauncherAppState app, BgDataModel dataModel, AllAppsList apps) {
-                ArrayList<AdapterItem> result = getTitleMatchResult(apps.data, query);
-                addFileResults(app.getContext(), query, result);
-                mResultHandler.post(() -> callback.onSearchResult(query, result));
+                final ArrayList<AdapterItem> apps1 = getTitleMatchResult(apps.data, query);
+                final ArrayList<AdapterItem> quick = new ArrayList<>(apps1);
+                try {
+                    quick.addAll(com.android.launcher3.desktop.DesktopSearch.build(
+                            c, query, false));
+                } catch (Throwable ignored) { }
+                // apps (and settings) show immediately
+                mMain.post(() -> { if (gen == mGen) callback.onSearchResult(query, quick); });
+                // files are searched later on their own thread, never on the model thread
+                mMain.postDelayed(() -> {
+                    if (gen != mGen) return;
+                    FILES.execute(() -> {
+                        if (gen != mGen) return;
+                        final ArrayList<AdapterItem> full = new ArrayList<>(apps1);
+                        try {
+                            full.addAll(com.android.launcher3.desktop.DesktopSearch.build(
+                                    c, query, true));
+                        } catch (Throwable ignored) { }
+                        mMain.post(() -> {
+                            if (gen == mGen) callback.onSearchResult(query, full);
+                        });
+                    });
+                }, 350);
             }
         });
-    }
-
-    /** Appends the list-style results: settings, contacts, files and web. */
-    private static void addFileResults(Context c, String query, ArrayList<AdapterItem> result) {
-        try {
-            result.addAll(com.android.launcher3.desktop.DesktopSearch.build(
-                    c.getApplicationContext(), query));
-        } catch (Throwable ignored) { }
     }
 
     /**

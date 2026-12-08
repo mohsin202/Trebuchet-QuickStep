@@ -173,8 +173,38 @@ public class TaskbarView extends FrameLayout implements FolderIcon.FolderIconPar
     /** Called when the foreground / running apps change. */
     public void setRunningApps(List<String> packagesInOrder, @Nullable String activePackage) {
         mRunningPackages = packagesInOrder == null ? new ArrayList<>() : packagesInOrder;
+        boolean activeChanged = activePackage != null && !activePackage.equals(mActivePackage);
         mActivePackage = activePackage;
         rebuildItems();
+        if (activeChanged) {
+            post(this::scrollToActive);
+        }
+    }
+
+    /** Brings the icon of the app in front into the visible strip of the taskbar. */
+    private void scrollToActive() {
+        if (!mOverflow || mActivePackage == null) return;
+        final int count = getChildCount();
+        for (int i = 1; i < count; i++) {
+            Object tag = getChildAt(i).getTag();
+            if (!(tag instanceof ItemInfo)) continue;
+            Set<String> pkgs = new HashSet<>();
+            collectPackages((ItemInfo) tag, pkgs);
+            if (!pkgs.contains(mActivePackage)) continue;
+            int stride = stride();
+            int gap = separatorGap();
+            float pos = (i - 1) * stride + (i >= mPinnedChildCount ? gap : 0);
+            float view = (mCapacity - 1) * stride + gap;
+            float target = mScroll;
+            if (pos < mScroll) {
+                target = pos;
+            } else if (pos + stride > mScroll + view) {
+                target = pos + stride - view;
+            }
+            target = Math.max(0, Math.min(target, mMaxScroll));
+            if (Math.abs(target - mScroll) > 1) animateScrollTo(target);
+            return;
+        }
     }
 
     /** Whether an app (rather than the home screen) is currently in front. */

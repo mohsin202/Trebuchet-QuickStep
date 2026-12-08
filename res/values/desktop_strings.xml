@@ -16,4 +16,5 @@
     <string name="dl_cannot_open">Cannot open this file</string>
     <string name="dl_empty">Empty folder</string>
     <string name="dl_shortcut">Create shortcut on Desktop</string>
+    <string name="dl_open_in_launcher">Launcher folder window</string>
 </resources>

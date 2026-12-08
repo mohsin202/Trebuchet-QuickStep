@@ -3,6 +3,7 @@ package com.android.launcher3.desktop;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -244,15 +245,87 @@ public final class DesktopFiles {
         return i;
     }
 
+    /** Asks which app should show the folder (Desktop Files, DocumentsUI, ... or the launcher). */
+    public static void chooseFolderApp(final Context c, final File dir, boolean withOwn) {
+        final PackageManager pm = c.getPackageManager();
+        final List<Intent> intents = new ArrayList<>();
+        final List<CharSequence> labels = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        try {
+            for (Intent v : folderVariants(c, dir)) {
+                for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(v, 0)) {
+                    String pkg = r.activityInfo.packageName;
+                    if (pkg.equals(c.getPackageName()) || !seen.add(pkg)) continue;
+                    Intent x = new Intent(v);
+                    x.setComponent(new android.content.ComponentName(pkg, r.activityInfo.name));
+                    intents.add(x);
+                    labels.add(r.loadLabel(pm));
+                }
+            }
+        } catch (Throwable ignored) { }
+        if (withOwn) {
+            intents.add(folderIntent(c, dir));
+            labels.add(c.getString(R.string.dl_open_in_launcher));
+        }
+        if (intents.isEmpty()) {
+            Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!(c instanceof android.app.Activity) || intents.size() == 1) {
+            launchFolder(c, intents.get(0), labels.get(0));
+            return;
+        }
+        new AlertDialog.Builder(c)
+                .setTitle(dir.getName())
+                .setItems(labels.toArray(new CharSequence[0]),
+                        (d, i) -> launchFolder(c, intents.get(i), labels.get(i)))
+                .show();
+    }
+
+    private static List<Intent> folderVariants(Context c, File dir) throws Exception {
+        List<Intent> out = new ArrayList<>();
+        String root = Environment.getExternalStorageDirectory().getCanonicalPath();
+        String path = dir.getCanonicalPath();
+        if (path.equals(root) || path.startsWith(root + "/")) {
+            String rel = path.length() > root.length() ? path.substring(root.length() + 1) : "";
+            Uri doc = android.provider.DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", "primary:" + rel);
+            Intent a = new Intent(Intent.ACTION_VIEW);
+            a.setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR);
+            out.add(a);
+            Intent b = new Intent("android.provider.action.BROWSE");
+            b.setDataAndType(doc, android.provider.DocumentsContract.Document.MIME_TYPE_DIR);
+            out.add(b);
+        }
+        for (String mime : new String[] {"resource/folder", "vnd.android.document/directory",
+                "inode/directory"}) {
+            Intent f = new Intent(Intent.ACTION_VIEW);
+            f.setDataAndType(Uri.fromFile(dir), mime);
+            out.add(f);
+        }
+        return out;
+    }
+
+    private static void launchFolder(Context c, Intent i, CharSequence label) {
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        android.os.StrictMode.VmPolicy old = android.os.StrictMode.getVmPolicy();
+        try {
+            // file:// uris are fine for these file managers
+            android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build());
+            c.startActivity(i);
+        } catch (Throwable e) {
+            android.util.Log.e("DesktopFiles", "open folder failed in " + label, e);
+            Toast.makeText(c, label + ": " + e.getClass().getSimpleName(),
+                    Toast.LENGTH_LONG).show();
+        } finally {
+            android.os.StrictMode.setVmPolicy(old);
+        }
+    }
+
     /** Optional: the same folder in an installed Files app / DocumentsUI. */
     public static void openExternal(Context c, File dir) {
-        Intent v = externalFolderIntent(c, dir);
-        v.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            c.startActivity(v);
-        } catch (Exception e) {
-            Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
-        }
+        chooseFolderApp(c, dir, false);
     }
 
     public static Intent externalFolderIntent(Context c, File dir) {
@@ -335,6 +408,16 @@ public final class DesktopFiles {
     }
 
     public static void open(Context c, File f) {
+        File real = f;
+        if (isLink(f)) {
+            File x = linkTarget(f);
+            if (x != null) real = x;
+        }
+        if (real.isDirectory() && c instanceof android.app.Activity
+                && !(c instanceof DesktopFolderActivity)) {
+            chooseFolderApp(c, real, true);
+            return;
+        }
         try {
             c.startActivity(openIntent(c, f));
         } catch (Exception e) {
@@ -384,15 +467,23 @@ public final class DesktopFiles {
         }
     }
 
+    private static int tone(Context c, int res, int fallback) {
+        try {
+            return c.getColor(res);
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
     private static Bitmap shapedFolder(Context c) {
         Bitmap fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(fg);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xCCFFFFFF);
+        p.setColor(tone(c, android.R.color.system_accent1_100, 0xFFD3E3FD));
         cv.drawRoundRect(new RectF(126, 138, 232, 198), 14, 14, p);
-        p.setColor(Color.WHITE);
+        p.setColor(tone(c, android.R.color.system_accent1_50, 0xFFECF3FE));
         cv.drawRoundRect(new RectF(114, 166, 318, 292), 20, 20, p);
-        return shaped(c, null, 0xFFF9A825, fg);
+        return shaped(c, null, tone(c, android.R.color.system_accent1_600, 0xFF3B6EA8), fg);
     }
 
     private static Bitmap shapedFile(Context c, File f) {
@@ -400,12 +491,12 @@ public final class DesktopFiles {
         Canvas cv = new Canvas(fg);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         float l = 150, t = 112, r = 282, b = 320, fold = 48;
-        p.setColor(Color.WHITE);
+        p.setColor(tone(c, android.R.color.system_accent2_50, 0xFFF1F3F8));
         Path pg = new Path();
         pg.moveTo(l, t); pg.lineTo(r - fold, t); pg.lineTo(r, t + fold); pg.lineTo(r, b);
         pg.lineTo(l, b); pg.close();
         cv.drawPath(pg, p);
-        p.setColor(0xFFCFD8DC);
+        p.setColor(tone(c, android.R.color.system_accent2_200, 0xFFB9C7DA));
         Path fp = new Path();
         fp.moveTo(r - fold, t); fp.lineTo(r - fold, t + fold); fp.lineTo(r, t + fold); fp.close();
         cv.drawPath(fp, p);
@@ -414,13 +505,13 @@ public final class DesktopFiles {
         String ext = dot > 0 && !isLink(f) ? n.substring(dot + 1).toUpperCase() : "";
         if (ext.length() > 4) ext = ext.substring(0, 4);
         if (!ext.isEmpty()) {
-            p.setColor(0xFF37474F);
+            p.setColor(tone(c, android.R.color.system_accent2_800, 0xFF2C3E55));
             p.setTextSize(44);
             p.setFakeBoldText(true);
             p.setTextAlign(Paint.Align.CENTER);
             cv.drawText(ext, (l + r) / 2f, b - 36, p);
         }
-        return shaped(c, null, 0xFF546E7A, fg);
+        return shaped(c, null, tone(c, android.R.color.system_accent2_600, 0xFF55667D), fg);
     }
 
     private static Bitmap shapedPhoto(Context c, Bitmap src, boolean video) {
@@ -433,15 +524,47 @@ public final class DesktopFiles {
         if (video) {
             fg = Bitmap.createBitmap(L, L, Bitmap.Config.ARGB_8888);
             Canvas fc = new Canvas(fg);
-            p.setColor(0x99000000);
-            fc.drawCircle(L / 2f, L / 2f, 54, p);
-            p.setColor(Color.WHITE);
+            // visible window of an adaptive icon is the middle 72/108 of the layer
+            final float lo = L * 18f / 108f, hi = L * 90f / 108f, band = L * 13f / 108f;
+            final boolean landscape = src.getWidth() >= src.getHeight();
+            Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
+            q.setColor(0xE6101010);
+            RectF b1, b2;
+            if (landscape) {
+                b1 = new RectF(lo, lo, hi, lo + band);
+                b2 = new RectF(lo, hi - band, hi, hi);
+            } else {
+                b1 = new RectF(lo, lo, lo + band, hi);
+                b2 = new RectF(hi - band, lo, hi, hi);
+            }
+            fc.drawRect(b1, q);
+            fc.drawRect(b2, q);
+            q.setColor(Color.WHITE);
+            float hole = band * 0.42f, step = hole * 2.2f;
+            for (RectF b : new RectF[] {b1, b2}) {
+                if (landscape) {
+                    float cy = (b.top + b.bottom) / 2f;
+                    for (float x = b.left + step / 2; x < b.right - hole; x += step) {
+                        fc.drawRoundRect(new RectF(x, cy - hole / 2, x + hole, cy + hole / 2),
+                                3, 3, q);
+                    }
+                } else {
+                    float cx = (b.left + b.right) / 2f;
+                    for (float y = b.top + step / 2; y < b.bottom - hole; y += step) {
+                        fc.drawRoundRect(new RectF(cx - hole / 2, y, cx + hole / 2, y + hole),
+                                3, 3, q);
+                    }
+                }
+            }
+            q.setColor(0x99000000);
+            fc.drawCircle(L / 2f, L / 2f, 46, q);
+            q.setColor(Color.WHITE);
             Path tri = new Path();
-            tri.moveTo(L / 2f - 18, L / 2f - 30);
-            tri.lineTo(L / 2f - 18, L / 2f + 30);
-            tri.lineTo(L / 2f + 34, L / 2f);
+            tri.moveTo(L / 2f - 14, L / 2f - 26);
+            tri.lineTo(L / 2f - 14, L / 2f + 26);
+            tri.lineTo(L / 2f + 28, L / 2f);
             tri.close();
-            fc.drawPath(tri, p);
+            fc.drawPath(tri, q);
         }
         return shaped(c, bg, 0, fg);
     }

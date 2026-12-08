@@ -291,6 +291,8 @@ public class Hotseat extends CellLayout implements Insettable {
     @Override
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {
         super.onScrollChanged(l, t, oldl, oldt);
+        mLastScroll = android.os.SystemClock.uptimeMillis();
+        invalidate();
         // the search box does not scroll with the icons
         mQsb.setTranslationX(l);
     }
@@ -314,23 +316,29 @@ public class Hotseat extends CellLayout implements Insettable {
         int pages = getPageCount();
         if (pages <= 1 || mHasVerticalHotseat) return;
         float d = getResources().getDisplayMetrics().density;
-        float r = 2.5f * d;
-        float gap = 10 * d;
+        long el = android.os.SystemClock.uptimeMillis() - mLastScroll;
+        float a = (mDragActive || mScrolling) ? 1f
+                : el < 900 ? 1f : Math.max(0f, 1f - (el - 900) / 300f);
+        if (a <= 0f) return;
         float y = getHeight() - getPaddingBottom() + 6 * d;
         if (getPaddingBottom() < 12 * d) {
-            y = Math.max(r + d, getPaddingTop() - 4 * d);
+            y = Math.max(2 * d, getPaddingTop() - 4 * d);
         }
-        float total = (pages - 1) * gap;
-        float x0 = getScrollX() + getPaddingLeft()
-                + (getWidth() - getPaddingLeft() - getPaddingRight() - total) / 2f;
-        int cur = currentPage();
-        for (int i = 0; i < pages; i++) {
-            mDotPaint.setColor(0xFFFFFFFF);
-            mDotPaint.setAlpha(i == cur ? 235 : 110);
-            mDotPaint.setShadowLayer(2 * d, 0, d / 2, 0x66000000);
-            canvas.drawCircle(x0 + i * gap, y, r, mDotPaint);
-        }
+        float left = getScrollX() + getPaddingLeft();
+        float trackW = getWidth() - getPaddingLeft() - getPaddingRight();
+        float thumbW = trackW / pages;
+        float step = Math.max(1, pageStep());
+        float frac = Math.max(0f, Math.min(1f, getScrollX() / (step * (pages - 1))));
+        float x = left + (trackW - thumbW) * frac;
+        mDotPaint.setStyle(Paint.Style.FILL);
+        mDotPaint.setShadowLayer(2 * d, 0, d / 2, ((int) (0x66 * a) << 24));
+        mDotPaint.setColor(0xFFFFFFFF);
+        mDotPaint.setAlpha((int) (235 * a));
+        canvas.drawRoundRect(x, y - d, x + thumbW, y + d, d, d, mDotPaint);
+        if (a < 1f && !mDragActive && !mScrolling) postInvalidateOnAnimation();
     }
+
+    private long mLastScroll;
 
     @Override
     public int getUnusedHorizontalSpace() {

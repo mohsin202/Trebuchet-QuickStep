@@ -316,10 +316,14 @@ public class Hotseat extends CellLayout implements Insettable {
         int pages = getPageCount();
         if (pages <= 1 || mHasVerticalHotseat) return;
         float d = getResources().getDisplayMetrics().density;
+        // same look and timing as the home screen's WorkspacePageIndicator line
         long el = android.os.SystemClock.uptimeMillis() - mLastScroll;
+        long delay = ViewConfiguration.getScrollDefaultDelay();
+        long fade = Math.max(1, ViewConfiguration.getScrollBarFadeDuration());
         float a = (mDragActive || mScrolling) ? 1f
-                : el < 900 ? 1f : Math.max(0f, 1f - (el - 900) / 300f);
+                : el < delay ? 1f : Math.max(0f, 1f - (el - delay) / (float) fade);
         if (a <= 0f) return;
+        float lh = getResources().getDimensionPixelSize(R.dimen.workspace_page_indicator_line_height);
         float y = getHeight() - getPaddingBottom() + 6 * d;
         if (getPaddingBottom() < 12 * d) {
             y = Math.max(2 * d, getPaddingTop() - 4 * d);
@@ -331,11 +335,14 @@ public class Hotseat extends CellLayout implements Insettable {
         float frac = Math.max(0f, Math.min(1f, getScrollX() / (step * (pages - 1))));
         float x = left + (trackW - thumbW) * frac;
         mDotPaint.setStyle(Paint.Style.FILL);
-        mDotPaint.setShadowLayer(2 * d, 0, d / 2, ((int) (0x66 * a) << 24));
+        mDotPaint.setShadowLayer(0, 0, 0, 0);
         mDotPaint.setColor(0xFFFFFFFF);
-        mDotPaint.setAlpha((int) (235 * a));
-        canvas.drawRoundRect(x, y - d, x + thumbW, y + d, d, d, mDotPaint);
-        if (a < 1f && !mDragActive && !mScrolling) postInvalidateOnAnimation();
+        mDotPaint.setAlpha((int) (0.70f * 255 * a));
+        canvas.drawRoundRect(x, y - lh / 2, x + thumbW, y + lh / 2, lh, lh, mDotPaint);
+        if (!mDragActive && !mScrolling) {
+            if (el < delay) postInvalidateDelayed(delay - el + 1);
+            else if (a > 0f) postInvalidateOnAnimation();
+        }
     }
 
     private long mLastScroll;

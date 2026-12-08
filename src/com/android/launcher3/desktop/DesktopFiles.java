@@ -247,6 +247,19 @@ public final class DesktopFiles {
 
     /** Asks which app should show the folder: a bottom sheet like Android's "Open with". */
     public static void chooseFolderApp(final Context c, final File dir, boolean withOwn) {
+        pickFolderApp(c, dir, withOwn, true);
+    }
+
+    /**
+     * Opens the folder straight away: Desktop Files if it is installed, otherwise DocumentsUI,
+     * otherwise the launcher's own folder window. No question is asked.
+     */
+    public static void openFolderAuto(final Context c, final File dir) {
+        pickFolderApp(c, dir, true, false);
+    }
+
+    private static void pickFolderApp(final Context c, final File dir, boolean withOwn,
+            boolean ask) {
         final PackageManager pm = c.getPackageManager();
         final List<Intent> intents = new ArrayList<>();
         final List<CharSequence> labels = new ArrayList<>();
@@ -298,8 +311,20 @@ public final class DesktopFiles {
             Toast.makeText(c, R.string.dl_cannot_open, Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!(c instanceof android.app.Activity)) {
-            startFolder(c, intents.get(0));
+        if (!ask || !(c instanceof android.app.Activity)) {
+            int pick = 0;
+            boolean desktopFiles = intents.get(0).getAction() != null
+                    && "com.android.desktopfiles.OPEN".equals(intents.get(0).getAction());
+            if (!desktopFiles) {
+                for (int i = 0; i < intents.size(); i++) {
+                    android.content.ComponentName cn = intents.get(i).getComponent();
+                    if (cn != null && cn.getPackageName().contains("documentsui")) {
+                        pick = i;
+                        break;
+                    }
+                }
+            }
+            startFolder(c, intents.get(pick));
             return;
         }
         final boolean night = (c.getResources().getConfiguration().uiMode
@@ -493,7 +518,7 @@ public final class DesktopFiles {
         }
         if (real.isDirectory() && c instanceof android.app.Activity
                 && !(c instanceof DesktopFolderActivity)) {
-            chooseFolderApp(c, real, true);
+            openFolderAuto(c, real);
             return;
         }
         try {

@@ -531,6 +531,21 @@ public final class DesktopFiles {
             return;
         }
         try {
+            if (real.getName().toLowerCase().matches(".*\\.(apk|apks|xapk)$")) {
+                Uri u = uriFor(real);
+                Intent ins = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+                ins.setDataAndType(u, "application/vnd.android.package-archive");
+                ins.setClipData(android.content.ClipData.newRawUri("", u));
+                ins.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK);
+                ins.putExtra(Intent.EXTRA_RETURN_RESULT, false);
+                try {
+                    c.startActivity(ins);
+                    return;
+                } catch (Exception ex) {
+                    Toast.makeText(c, "APK: " + ex, Toast.LENGTH_LONG).show();
+                }
+            }
             c.startActivity(openIntent(c, f));
         } catch (Exception e) {
             // no app for the exact type: offer every app that can take the file
